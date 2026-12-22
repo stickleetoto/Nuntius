@@ -143,6 +143,11 @@ jobs:
       - name: Install with a running systemd
         if: always()
         run: bash scripts/package/systemd.sh "dist/$DEB"
+      - name: Upgrade from an older version
+        run: |
+          bash scripts/package/older.sh dist-old "linux/$ARCH"
+          go run ./tools/release deb -dist dist-old -arch "$ARCH"
+          sudo bash scripts/package/upgrade.sh dist-old/*.deb "dist/$DEB"
 
   rpm:
     name: rpm (${{ matrix.arch }})
@@ -169,10 +174,12 @@ jobs:
           go run ./tools/release build -out dist -targets "linux/$ARCH"
           cp -r dist dist2
           CGO_ENABLED=0 go build -o release-tool ./tools/release
+          bash scripts/package/older.sh dist-old "linux/$ARCH"
           docker run --rm -v "$PWD:/src" -w /src -e ARCH fedora:latest sh -euxc '
             dnf -y -q install rpm-build
             ./release-tool rpm -dist dist -arch "$ARCH"
             ./release-tool rpm -dist dist2 -arch "$ARCH"
+            ./release-tool rpm -dist dist-old -arch "$ARCH"
             rpm -qpi dist/*.rpm
             rpm -qp --list --scripts --requires dist/*.rpm'
           # The exit code of a command before "&&" would be ignored.
@@ -182,6 +189,9 @@ jobs:
           echo "RPM=$(basename dist/*.rpm)" >> "$GITHUB_ENV"
       - name: Install and remove on Fedora
         run: docker run --rm -v "$PWD:/src:ro" fedora:latest sh /src/scripts/package/install.sh "/src/dist/$RPM" "$SUM"
+      - name: Upgrade from an older version with a running systemd
+        if: always()
+        run: bash scripts/package/upgrade-rpm.sh dist-old/*.rpm "dist/$RPM"
 
   homebrew:
     name: homebrew (${{ matrix.os }})

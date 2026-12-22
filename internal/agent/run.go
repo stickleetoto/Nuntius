@@ -37,8 +37,11 @@ const (
 type Agent struct {
 	Store   *Store
 	Capture func(context.Context) (model.Observation, error)
-	Log     io.Writer
-	Now     func() time.Time
+	// Checks names approved targets. Check runs one of them.
+	Checks []string
+	Check  func(ctx context.Context, name string) (model.CheckReport, error)
+	Log    io.Writer
+	Now    func() time.Time
 
 	interval time.Duration
 	// Tests shorten these.
@@ -85,6 +88,7 @@ func (a *Agent) prepare(ctx context.Context, interval time.Duration) (func(), er
 		a.report = Report{}
 	}
 	a.report.IntervalSeconds, a.report.Refused = int(interval/time.Second), false
+	a.report.Checks = a.Checks
 	return func() {
 		if a.client != nil {
 			a.client.CloseIdleConnections()
@@ -207,9 +211,9 @@ func (a *Agent) capture(ctx context.Context) error {
 		err = a.Store.enqueue(ctx, observation, a.Now())
 	}
 	if err != nil {
-		return fmt.Errorf("observation: %w", err)
+		err = fmt.Errorf("observation: %w", err)
 	}
-	return nil
+	return errors.Join(err, a.measure(ctx))
 }
 
 // deliver sends the queue, oldest first.
@@ -302,6 +306,9 @@ func (a *Agent) connect() (tls.Certificate, error) {
 	if a.client != nil {
 		a.client.CloseIdleConnections()
 	}
+	if a.used.Authority != "" && credentials.Authority != a.used.Authority {
+		a.report.Clock = nil // it belongs to another hub
+	}
 	roots := x509.NewCertPool()
 	roots.AddCert(authority)
 	a.client = newClient(&tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{pair}})
@@ -365,20 +372,30 @@ func (a *Agent) sendBatch(ctx context.Context, keys []records.Key) ([]records.Ke
 			break
 		}
 		batch = append(batch, key)
-		request.Observations = append(request.Observations, raw)
+		if isMeasurement(key) {
+			request.Measurements = append(request.Measurements, raw)
+		} else {
+			request.Observations = append(request.Observations, raw)
+		}
 	}
 	if len(batch) == 0 {
 		return nil, nil
 	}
-	request.SentAt = a.Now().UTC()
+	started := time.Now()
+	request.SentAt, request.Clock = a.Now().UTC(), a.report.Clock
 	var answer hubapi.ReportResponse
 	if err := call(ctx, a.client, a.used.Hub, hubapi.PathReport, request, &answer); err != nil {
 		return batch, err
 	}
-	if len(answer.Results) != len(batch) {
-		return batch, fmt.Errorf("hub confirmed %d of %d observations", len(answer.Results), len(batch))
+	if !answer.ReceivedAt.IsZero() {
+		clock := estimateClock(request.SentAt, time.Since(started), answer.ReceivedAt)
+		a.report.Clock = &clock
 	}
-	for i, result := range answer.Results {
+	results, err := resultsInOrder(batch, answer)
+	if err != nil {
+		return batch, err
+	}
+	for i, result := range results {
 		switch result.Status {
 		case hubapi.Stored, hubapi.Duplicate:
 		case hubapi.Rejected:

@@ -13,7 +13,9 @@ Linux-system)
   as() { sudo -u nuntius env NUNTIUS_HOME=$home "$bin" "$@"; }
   ;;
 MINGW* | MSYS*)
-  home="$PROGRAMDATA\\Nuntius" files=$(cygpath -u "$PROGRAMDATA")/Nuntius
+  # Bash keeps the spelling that Windows uses for this variable.
+  data=${PROGRAMDATA:-${ProgramData:?}}
+  home="$data\\Nuntius" files=$(cygpath -u "$data")/Nuntius
   as() { NUNTIUS_HOME=$home "$bin" "$@"; }
   ;;
 *)

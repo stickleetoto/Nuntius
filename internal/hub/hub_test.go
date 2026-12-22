@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -805,6 +807,20 @@ func TestRemoteListeningIsExplicit(t *testing.T) {
 		if err := checkListen(c.address, c.remote, c.hosts); (err == nil) != c.ok {
 			t.Errorf("%+v: %v", c, err)
 		}
+	}
+}
+
+func TestDamagedStateStopsTheStart(t *testing.T) {
+	root := t.TempDir()
+	store := hubstore.New(root)
+	if _, err := (Admin{Store: store}).Init(ctx, nil, DefaultCertDays); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "hub", "state.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(ctx, Options{Store: store, Listen: "127.0.0.1:0"}); err == nil || !strings.Contains(err.Error(), "state.json") {
+		t.Fatal(err)
 	}
 }
 

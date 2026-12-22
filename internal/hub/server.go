@@ -87,6 +87,10 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Without this check every device would get an error until someone looks.
+	if _, err := o.Store.State(ctx); err != nil {
+		return nil, err
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}

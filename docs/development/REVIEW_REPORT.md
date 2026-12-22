@@ -8,8 +8,8 @@
 | --- | --- | --- | ---: | --- |
 | v0.6.0 | [Nuntius PR 10](https://github.com/stickleetoto/Nuntius/pull/10) | `main...dev/v0.6.0` | 84 | 파일 82개, +6,574 −64 |
 | v0.7.0 | [Nuntius PR 11](https://github.com/stickleetoto/Nuntius/pull/11) | `dev/v0.6.0...dev/v0.7.0` | 64 | 파일 56개, +7,893 −241 |
-| v0.8.0 | [Nuntius PR 12](https://github.com/stickleetoto/Nuntius/pull/12) | `dev/v0.7.0...dev/v0.8.0` | 72 | 파일 122개, +9,468 −503 |
-| v0.9.0 | [Nuntius PR 13](https://github.com/stickleetoto/Nuntius/pull/13) | `dev/v0.8.0...dev/v0.9.0` | 70 | 파일 113개, +11,203 −68 |
+| v0.8.0 | [Nuntius PR 12](https://github.com/stickleetoto/Nuntius/pull/12) | `dev/v0.7.0...dev/v0.8.0` | 73 | 파일 122개, +9,467 −503 |
+| v0.9.0 | [Nuntius PR 13](https://github.com/stickleetoto/Nuntius/pull/13) | `dev/v0.8.0...dev/v0.9.0` | 72 | 파일 113개, +11,206 −68 |
 
 PR은 앞 버전의 브랜치를 대상으로 하므로 v0.6부터 차례로 보면 각 버전의 변경만 보인다. main에는 아무것도 병합하지 않았고, 태그와 릴리스를 만들지 않았다.
 
@@ -59,13 +59,13 @@ PR은 앞 버전의 브랜치를 대상으로 하므로 v0.6부터 차례로 보
 | 검증 | 결과 | 환경 |
 | --- | --- | --- |
 | gofmt, 6개 대상의 `go vet` | PASS | 로컬 |
-| `go test ./...` | PASS | Windows Go 1.23, CI의 5개 환경과 Go 1.23, 1.27 |
+| `go test ./...` | PASS. v0.9의 마지막 코드는 Apple silicon에서 빈 장비가 없어 실행하지 못했다 | Windows Go 1.23, CI의 Windows, Ubuntu x64와 ARM64, macOS의 Go 1.23, 1.27 |
 | `go test -race ./...` | PASS | Linux Go 1.27 |
 | 실제 프로그램의 명령과 MCP 호출(`smoke.sh`) | PASS | Windows, Linux, CI |
 | 허브 강제 종료, 재전송, 해지(`hub-scenario.sh`) | PASS | Windows, Linux, CI |
 | v0.5.0의 MCP 도구 16개 호환성 | PASS | 13개는 그대로, ping, trace, path에는 선택 인자 `family`만 추가 |
 | 실제 에이전트와 허브의 업데이트와 복귀 | PASS | Windows, Linux |
-| 실제 systemd, launchd, Windows 서비스의 설치, 시작, 중지, 제거 | PASS | GitHub Actions |
+| 실제 systemd, launchd, Windows 서비스의 설치, 시작, 중지, 제거, 업데이트 | PASS. Apple silicon은 `update`의 마지막 두 수정 이전 커밋(1b9c9eb)에서 확인했다 | GitHub Actions |
 | deb와 rpm의 설치, 갱신, 제거 | PASS | GitHub Actions의 Debian 12, 13과 Fedora. amd64와 arm64 |
 | Homebrew 설치와 제거 | PASS | GitHub Actions의 Intel, Apple silicon |
 | WinGet 설치와 제거 | PASS (x64), BLOCKED (ARM64) | GitHub Actions |

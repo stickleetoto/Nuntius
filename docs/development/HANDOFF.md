@@ -49,8 +49,8 @@
 | --- | --- | --- | --- | ---: | --- |
 | v0.6.0 | 장치 식별, 관측 파일 교환과 비교 | `dev/v0.6.0` | [PR 10](https://github.com/stickleetoto/Nuntius/pull/10) | 84 | [릴리스 노트](../releases/v0.6.0.md), [검증](../validation/v0.6.0.md), [측정](../benchmarks/v0.6.0.md) |
 | v0.7.0 | 사설 허브, 장치 인증, 오프라인 대기열 | `dev/v0.7.0` | [PR 11](https://github.com/stickleetoto/Nuntius/pull/11) | 64 | [릴리스 노트](../releases/v0.7.0.md), [검증](../validation/v0.7.0.md), [측정](../benchmarks/v0.7.0.md) |
-| v0.8.0 | 승인된 대상 검사, 경로와 DNS 비교, 장치 비교 | `dev/v0.8.0` | [PR 12](https://github.com/stickleetoto/Nuntius/pull/12) | 72 | [릴리스 노트](../releases/v0.8.0.md), [검증](../validation/v0.8.0.md), [측정](../benchmarks/v0.8.0.md) |
-| v0.9.0 | 재현 가능한 패키지, 서비스 등록, 업데이트와 복귀 | `dev/v0.9.0` | [PR 13](https://github.com/stickleetoto/Nuntius/pull/13) | 70 | [릴리스 노트](../releases/v0.9.0.md), [검증](../validation/v0.9.0.md), [측정](../benchmarks/v0.9.0.md) |
+| v0.8.0 | 승인된 대상 검사, 경로와 DNS 비교, 장치 비교 | `dev/v0.8.0` | [PR 12](https://github.com/stickleetoto/Nuntius/pull/12) | 73 | [릴리스 노트](../releases/v0.8.0.md), [검증](../validation/v0.8.0.md), [측정](../benchmarks/v0.8.0.md) |
+| v0.9.0 | 재현 가능한 패키지, 서비스 등록, 업데이트와 복귀 | `dev/v0.9.0` | [PR 13](https://github.com/stickleetoto/Nuntius/pull/13) | 72 | [릴리스 노트](../releases/v0.9.0.md), [검증](../validation/v0.9.0.md), [측정](../benchmarks/v0.9.0.md) |
 
 커밋 수는 이 문서를 마지막으로 고치기 직전의 값이고 병합 커밋을 뺐다. 모든 버전의 내부 관문 결과는 [REVIEW_REPORT.md](REVIEW_REPORT.md)에 있다. main 병합, 태그, 릴리스는 하지 않았다.
 

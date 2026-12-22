@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -417,17 +419,18 @@ func TestReportResults(t *testing.T) {
 	h := startHub(t, Limits{})
 	d := h.mustEnroll("pi")
 	first := observation(t, d.id)
-	response, status, code := h.report(d, first, first, observation(t, service.NewID("node")), json.RawMessage(`{"schema_version":1}`))
+	detailed, _ := json.Marshal(service.BuildObservation(d.id, model.NetworkState{CapturedAt: time.Now(), OS: "linux", Arch: "arm64"}, service.LinkFacts{}, model.DetailExtended))
+	response, status, code := h.report(d, first, first, observation(t, service.NewID("node")), json.RawMessage(`{"schema_version":1}`), detailed)
 	if status != http.StatusOK {
 		t.Fatal(status, code)
 	}
-	want := []hubapi.ResultStatus{hubapi.Stored, hubapi.Duplicate, hubapi.Rejected, hubapi.Rejected}
+	want := []hubapi.ResultStatus{hubapi.Stored, hubapi.Duplicate, hubapi.Rejected, hubapi.Rejected, hubapi.Rejected}
 	for i, r := range response.Results {
 		if r.Status != want[i] {
 			t.Fatalf("%d: %+v", i, r)
 		}
 	}
-	if len(response.Results) != len(want) {
+	if len(response.Results) != len(want) || !strings.Contains(response.Results[4].Reason, "basic") {
 		t.Fatal(response.Results)
 	}
 }
@@ -467,6 +470,16 @@ func TestRenewalKeepsOldCertificateUntilNewOneIsUsed(t *testing.T) {
 	if _, status, _ := h.report(d, observation(t, d.id)); status != http.StatusForbidden {
 		t.Fatal("replaced certificate still works")
 	}
+	entries, err := h.store.Audit(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := slices.ContainsFunc(entries, func(e model.AuditEntry) bool {
+		return e.Action == ActionRenew && e.Outcome == OutcomeOK && e.Actor == "node:"+d.id && e.Serial == renewed.serial && e.Remote == "127.0.0.1"
+	})
+	if !found {
+		t.Fatal("renewal is missing from the audit trail", entries)
+	}
 }
 
 func TestReportPortNeedsHubCertificate(t *testing.T) {
@@ -477,18 +490,19 @@ func TestReportPortNeedsHubCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, certificates := range map[string][]tls.Certificate{"none": nil, "foreign": {stranger}} {
-		c := client(&tls.Config{RootCAs: authority.Pool(), ServerName: "localhost",
-			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-				if len(certificates) == 0 {
-					return &tls.Certificate{}, nil
-				}
-				return &certificates[0], nil
-			}})
-		if response, err := c.Post("https://"+h.server.ReportAddr().String()+hubapi.PathReport, "application/json", strings.NewReader("{}")); err == nil {
-			response.Body.Close()
-			t.Fatal(name, "accepted")
+	for reason, certificate := range map[string]*tls.Certificate{"no_certificate": {}, "unknown_authority": &stranger} {
+		conn, err := tls.Dial("tcp", h.server.ReportAddr().String(), &tls.Config{RootCAs: authority.Pool(), ServerName: "localhost",
+			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return certificate, nil }})
+		if err != nil {
+			t.Fatal(err)
 		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(10 * time.Second))
+		// The refusal must come from the handshake, before any request.
+		if _, err := conn.Read(make([]byte, 1)); err == nil || !strings.Contains(err.Error(), "remote error: tls:") {
+			t.Fatal(reason, err)
+		}
+		h.waitForRefusals(reason, 1)
 	}
 }
 
@@ -511,6 +525,28 @@ func TestExpiredCertificateIsRefused(t *testing.T) {
 }
 
 // The hub makes a new certificate at every start.
+func TestHubCertificateRenewsItself(t *testing.T) {
+	h := startHub(t, Limits{})
+	serial := func(at time.Duration) string {
+		h.skew.Store(int64(at))
+		c, err := h.server.certificate(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left := c.Leaf.NotAfter.Sub(h.server.now()); left < pki.ServerLifetime/3-time.Minute {
+			t.Fatal("too old", left)
+		}
+		return pki.Serial(c.Leaf)
+	}
+	first := serial(0)
+	if serial(pki.ServerLifetime/2) != first {
+		t.Fatal("renewed too early")
+	}
+	if serial(pki.ServerLifetime*2/3+time.Hour) == first {
+		t.Fatal("not renewed")
+	}
+}
+
 func TestSlowDeviceClockIsAccepted(t *testing.T) {
 	h := startHub(t, Limits{})
 	d := h.mustEnroll("pi")
@@ -570,6 +606,64 @@ func TestEnrollmentLimits(t *testing.T) {
 	}
 	if last != http.StatusTooManyRequests {
 		t.Fatal("no limit for all sources", last)
+	}
+}
+
+func TestByteLimit(t *testing.T) {
+	h := startHub(t, Limits{RequestsPerMinute: 6000, BytesPerMinute: 1000, EnrollPerMinute: 10})
+	noisy, quiet := h.mustEnroll("noisy"), h.mustEnroll("quiet")
+	url := "https://" + h.server.ReportAddr().String() + hubapi.PathReport
+	if status, _ := post(t, noisy.client, url, bytes.Repeat([]byte(" "), 5000), nil); status != http.StatusBadRequest {
+		t.Fatal(status)
+	}
+	if _, status, code := h.report(noisy, observation(t, noisy.id)); status != http.StatusTooManyRequests {
+		t.Fatal("rejected bytes were not counted", status, code)
+	}
+	if _, status, code := h.report(quiet, observation(t, quiet.id)); status != http.StatusOK {
+		t.Fatal(status, code)
+	}
+}
+
+func TestListenerLimitsConnections(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := newLimitListener(inner, 2)
+	accepted := make(chan net.Conn, 10)
+	go func() {
+		for {
+			conn, err := limited.Accept()
+			if err != nil {
+				close(accepted)
+				return
+			}
+			accepted <- conn
+		}
+	}()
+	for range 3 {
+		conn, err := net.Dial("tcp", inner.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+	}
+	first := <-accepted
+	<-accepted
+	select {
+	case <-accepted:
+		t.Fatal("no limit")
+	case <-time.After(50 * time.Millisecond):
+	}
+	first.Close()
+	first.Close() // must not free a second slot
+	<-accepted
+	if n := len(limited.(*limitListener).slots); n != 2 {
+		t.Fatal(n, "slots in use")
+	}
+	limited.Close()
+	if _, open := <-accepted; open {
+		t.Fatal("accepted after closing")
 	}
 }
 
@@ -809,6 +903,16 @@ func TestRemoteListeningIsExplicit(t *testing.T) {
 			t.Errorf("%+v: %v", c, err)
 		}
 	}
+	store := hubstore.New(t.TempDir())
+	if _, err := (Admin{Store: store}).Init(ctx, []string{"hub.test"}, DefaultCertDays); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []Options{{Listen: "0.0.0.0:0", EnrollListen: "127.0.0.1:0"}, {Listen: "127.0.0.1:0", EnrollListen: "0.0.0.0:0"}} {
+		o.Store = store
+		if _, err := New(ctx, o); err == nil || !strings.Contains(err.Error(), "--allow-remote") {
+			t.Errorf("%+v: %v", o, err)
+		}
+	}
 }
 
 func TestDamagedStateStopsTheStart(t *testing.T) {
@@ -850,6 +954,33 @@ func TestStartRemovesLeftovers(t *testing.T) {
 	for _, path := range leftovers {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Error(path, "is still there", err)
+		}
+	}
+}
+
+func TestStatusUsesOnlyTheHubClock(t *testing.T) {
+	h := startHub(t, Limits{})
+	for alias, offset := range map[string]time.Duration{"right": time.Minute, "fast": 48 * time.Hour, "slow": -48 * time.Hour} {
+		d := h.mustEnroll(alias)
+		o := service.BuildObservation(d.id, model.NetworkState{CapturedAt: time.Now().Add(offset), OS: "linux", Arch: "arm64"}, service.LinkFacts{}, model.DetailBasic)
+		raw, _ := json.Marshal(o)
+		if status, code := post(t, d.client, "https://"+h.server.ReportAddr().String()+hubapi.PathReport, hubapi.ReportRequest{
+			Protocol: hubapi.Protocol, SentAt: time.Now().Add(offset), IntervalSeconds: 300, Observations: []json.RawMessage{raw}}, &hubapi.ReportResponse{}); status != http.StatusOK {
+			t.Fatal(status, code)
+		}
+	}
+	for later, want := range map[time.Duration]model.HubConnection{0: model.ConnectionFresh, time.Hour: model.ConnectionMissing} {
+		nodes, err := Status(ctx, h.store, time.Now().Add(later))
+		if err != nil || len(nodes) != 3 {
+			t.Fatal(nodes, err)
+		}
+		for _, n := range nodes {
+			if n.Connection != want || n.ClockWarning != (n.Alias != "right") {
+				t.Errorf("after %s: %s is %s, clock warning %v, offset %.0f s", later, n.Alias, n.Connection, n.ClockWarning, n.ClockOffsetSeconds)
+			}
+			if n.Alias == "slow" && n.ClockOffsetSeconds > -47*3600 {
+				t.Error("offset has the wrong sign or size", n.ClockOffsetSeconds)
+			}
 		}
 	}
 }

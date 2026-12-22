@@ -90,7 +90,7 @@ func (a *App) Run(parent context.Context, args []string) error {
 	}
 
 	ctx := parent
-	if args[0] != "mcp" && args[0] != "watch" {
+	if args[0] != "mcp" && args[0] != "watch" && args[0] != "update" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(parent, parsed.timeout)
 		defer cancel()
@@ -228,6 +228,8 @@ func (a *App) Run(parent context.Context, args []string) error {
 		return a.runNode(ctx, args[1:], parsed.json)
 	case "service":
 		return a.runService(ctx, args[1:], parsed.json)
+	case "update":
+		return a.runUpdate(ctx, args[1:], parsed.json)
 	case "history":
 		return a.runHistory(ctx, args[1:], parsed.json)
 	case "watch":
@@ -871,6 +873,7 @@ Usage:
   nuntius history [--limit 10] [--json]
   nuntius node add|rename|group|list|observe|export|import|compare|comparisons
   nuntius service install|uninstall|start|stop|status [agent|hub] [--system]
+  nuntius update check|apply|rollback
   nuntius mcp
   nuntius version [--json]
 
@@ -896,8 +899,10 @@ Devices:
   node export --detail asks before adding addresses and host names.
   node import FILE and node compare A B work offline. Run nuntius node for all options.
 
-Services:
+Services and updates:
   service install registers the agent or hub and starts nothing. service start turns it on.
+  update check and apply read local release files. Nothing is downloaded.
+  update rollback returns to the previous version. Run nuntius update for all options.
 
 MCP:
   nuntius mcp starts a local stdio MCP server. It writes protocol data only to stdout.

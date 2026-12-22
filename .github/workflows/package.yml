@@ -175,7 +175,9 @@ jobs:
             ./release-tool rpm -dist dist2 -arch "$ARCH"
             rpm -qpi dist/*.rpm
             rpm -qp --list --scripts --requires dist/*.rpm'
-          diff -r dist dist2 && echo "both packages are the same"
+          # The exit code of a command before "&&" would be ignored.
+          diff -r dist dist2
+          echo "both packages are the same"
           echo "SUM=$(jq -r '.binaries[0].sha256' dist/provenance.json)" >> "$GITHUB_ENV"
           echo "RPM=$(basename dist/*.rpm)" >> "$GITHUB_ENV"
       - name: Install and remove on Fedora
@@ -251,7 +253,7 @@ jobs:
   services:
     name: services (${{ matrix.os }}, ${{ matrix.scope }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -281,17 +283,22 @@ jobs:
           systemctl --version | head -n 1
           if [ "$SCOPE" = system ]; then
             sudo useradd --system --user-group --home-dir /var/lib/nuntius --shell /usr/sbin/nologin nuntius
-            echo "RUN=sudo -E env PATH=$PATH" >> "$GITHUB_ENV"
+            # Some versions of sudo ignore -E, so every variable is named here.
+            echo "RUN=sudo env PATH=$PATH NUNTIUS_SERVICE_TEST=$SCOPE GOFLAGS=$GOFLAGS GOTOOLCHAIN=$GOTOOLCHAIN" >> "$GITHUB_ENV"
+            # A system service refuses a program that others can replace, and
+            # the image may open these folders to everybody.
+            ls -ld / /usr /usr/local /usr/local/bin /usr/local/lib
+            sudo chmod go-w / /usr /usr/local /usr/local/bin /usr/local/lib
           else
             sudo loginctl enable-linger "$USER"
             echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
             echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
           fi
       - name: Install, start, stop, refuse, crash and remove a real service
-        run: $RUN go test -count=1 -v -run '^TestRealServiceCycle$' ./internal/osservice
+        run: $RUN bash scripts/package/real-test.sh TestRealServiceCycle ./internal/osservice
       - name: Failed update of a real service returns to the old version
         if: always()
-        run: $RUN go test -count=1 -v -run '^TestRealServiceUpdate$' ./internal/update
+        run: $RUN bash scripts/package/real-test.sh TestRealServiceUpdate ./internal/update
       - name: Register the real program
         if: always()
         run: |
@@ -304,6 +311,9 @@ jobs:
           go build -o "$RUNNER_TEMP/built" ./cmd/nuntius
           $RUN cp "$RUNNER_TEMP/built" "$bin"
           $RUN bash scripts/package/service-cli.sh "$bin" $options
+      - name: Rights of the state directory
+        if: always() && runner.os == 'Windows'
+        run: bash scripts/package/real-test.sh TestProtectHomeRemovesForeignRights ./internal/osservice
       - name: Service logs
         if: failure() && runner.os == 'Linux'
         run: |

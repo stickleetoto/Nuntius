@@ -10,8 +10,18 @@ function Invoke-WinGet {
     Write-Output ("exit code 0x{0:X8}" -f $script:code)
 }
 
+# A blocked job is green, so the summary of the run states what was tested.
+function Write-Result([string]$Text) {
+    Write-Output $Text
+    if ($env:GITHUB_STEP_SUMMARY) { "WinGet on $([Runtime.InteropServices.RuntimeInformation]::OSArchitecture): $Text" >> $env:GITHUB_STEP_SUMMARY }
+}
+function Write-Blocked([string]$Reason) {
+    Write-Output "::warning title=WinGet::BLOCKED: $Reason"
+    Write-Result "**BLOCKED**, $Reason"
+}
+
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-    Write-Output '::warning title=WinGet::BLOCKED: this runner has no winget, so the manifests were neither validated nor installed'
+    Write-Blocked 'this runner has no winget, so the manifests were neither validated nor installed'
     exit 0
 }
 winget --version
@@ -22,7 +32,7 @@ if ($code -ne 0 -and ('{0:X8}' -f $code) -ne '8A150028') { throw 'the manifests 
 
 Invoke-WinGet settings --enable LocalManifestFiles
 if ($code -ne 0) {
-    Write-Output '::warning title=WinGet::BLOCKED: this runner does not allow local manifests, so only validation passed'
+    Write-Blocked 'this runner does not allow local manifests, so only validation passed'
     exit 0
 }
 
@@ -61,7 +71,7 @@ try {
     if ($code -ne 0) { throw 'the removal failed' }
     if (Test-Path $program) { throw 'the program is still there' }
     if (-not (Test-Path (Join-Path $env:NUNTIUS_HOME 'snapshots\before.json'))) { throw 'the snapshot is gone' }
-    Write-Output 'passed'
+    Write-Result 'installation and removal passed'
 }
 finally {
     Stop-Process -Id $server.Id

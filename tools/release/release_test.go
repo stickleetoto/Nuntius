@@ -398,6 +398,24 @@ func TestRPMPackages(t *testing.T) {
 	}
 }
 
+// The tests with real services skip themselves without their variable, and sudo
+// does not pass it on by itself. Such a job is green and tested nothing.
+func TestServiceJobsCannotSkip(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "package.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if strings.Contains(text, "sudo -E") || !strings.Contains(text, "sudo env PATH=$PATH NUNTIUS_SERVICE_TEST=$SCOPE") {
+		t.Error("the system service job depends on the environment of sudo")
+	}
+	for _, name := range []string{"TestRealServiceCycle", "TestRealServiceUpdate"} {
+		if !strings.Contains(text, "real-test.sh "+name+" ") {
+			t.Errorf("nothing checks that %s ran", name)
+		}
+	}
+}
+
 func TestVerifyNamesUnlistedFiles(t *testing.T) {
 	dir := fakeRelease(t)
 	if err := run([]string{"verify", "-dist", dir}); err != nil {

@@ -6,9 +6,9 @@ PASS means that the acceptance criterion was checked by a test or a recorded run
 
 | Status | Count |
 | --- | ---: |
-| PASS | 16 |
+| PASS | 19 |
 | PARTIAL | 1 |
-| IN PROGRESS | 23 |
+| IN PROGRESS | 20 |
 | PLANNED | 110 |
 | **Total** | 150 |
 
@@ -21,11 +21,11 @@ Specification: [v0.6.md](../roadmap/v0.6.md). Depends on v0.5.
 | 0.6-01 | 장치 ID | PASS | 1ea10b3 e511157 935527a | `TestIdentitySurvivesRestartAndRename`, `TestConcurrentFirstUseCreatesOneIdentity` |  |
 | 0.6-02 | 별칭 관리 | PASS | 8209058 73e9c17 1dd7b05 3138ae4 96602df 0eb9d3c b275602 | `TestNodeRegistration`, `TestNodeCommandErrors` | QA found look-alike Korean names in different Unicode forms; fix in progress |
 | 0.6-03 | 수집 범위 | PASS | 459097f 733250a | `TestBasicObservationHoldsNoIdentifiers`, `scripts/smoke.sh` |  |
-| 0.6-04 | 상세 수집 동의 | IN PROGRESS | 73e9c17 a13e03b 8259070 | `TestDetailedExportNeedsConsent` | QA: the consent text says no MAC addresses, but IPv6 addresses can contain one; fix in progress |
+| 0.6-04 | 상세 수집 동의 | PASS | 8259070 | `TestDetailedExportNeedsConsent`, `TestExtendedObservationHidesEmbeddedMAC` | Findings of the review are fixed |
 | 0.6-05 | 교환 형식 | PASS | 698cbce 57788ec fe3dd2a a781fc4 8a345f4 b8749b5 | `TestDecodeNamesEveryMissingField`, `TestDecodeRejectsInvalidValues` | Fuzzed for 9,497 executions in Linux without a failure |
 | 0.6-06 | 파일 내보내기 | PASS | 68d60aa 73e9c17 b8749b5 | `TestFailedWriteKeepsPreviousFile`, `TestExportKeepsExistingFile` | QA killed 150 exports by hand; the target file was never damaged |
-| 0.6-07 | 파일 가져오기 | IN PROGRESS | 698cbce 73e9c17 a781fc4 8a345f4 4e528e5 26e5022 8d2b014 6fd7771 54c11c0 0cf7f37 b8749b5 b275602 | `TestObservationsAreStoredOnce`, `TestImportReportsEachBadFile` | QA: import of a named pipe hangs, parallel imports of a new device can fail; fix in progress |
-| 0.6-08 | 장치 간 비교 | IN PROGRESS | ed0512f a13e03b 6ee9efa 7c80e5d | `TestCompareObservations`, `TestOfflineComparisonOfTwoDevices` | QA: a full-tunnel VPN is reported as the physical link; fix in progress |
+| 0.6-07 | 파일 가져오기 | PASS | a781fc4 8a345f4 4e528e5 26e5022 8d2b014 6fd7771 54c11c0 0cf7f37 b8749b5 b275602 | `TestObservationsAreStoredOnce`, `TestParallelImportsRegisterOnce`, `TestImportRefusesNamedPipe` | Findings of the review are fixed |
+| 0.6-08 | 장치 간 비교 | PASS | 6ee9efa 7c80e5d | `TestOfflineComparisonOfTwoDevices`, `TestFullTunnelIsTheDefaultLink` | Findings of the review are fixed |
 | 0.6-09 | 수집기 검증 | PARTIAL | e5c222b | `TestNativeLinkCollection`, Korean WLAN fixture | Service-stopped case measured on Korean Windows. Connected Wi-Fi and a physical Mac are BLOCKED: no hardware |
 | 0.6-10 | 로컬 MCP 조회 | PASS | 172f287 8695a9d 7c80e5d | `TestNodeTools` |  |
 

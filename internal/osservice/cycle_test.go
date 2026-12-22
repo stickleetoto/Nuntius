@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,7 +22,7 @@ const cycleVariable = "NUNTIUS_SERVICE_TEST"
 // The service manager starts this test binary with the arguments of the real
 // program. It then acts as the service.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 3 && (Definition{Role: Agent}.arguments()[0] == os.Args[1]) && os.Args[2] == "run" {
+	if slices.Equal(os.Args[1:], Definition{Role: Agent}.arguments()) {
 		os.Exit(serve())
 	}
 	os.Exit(m.Run())
@@ -30,7 +31,10 @@ func TestMain(m *testing.M) {
 func serve() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	home := os.Getenv("NUNTIUS_HOME")
+	home := filepath.Join(os.Getenv("NUNTIUS_HOME"), "agent")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return 9
+	}
 	note := func(line string) {
 		file, err := os.OpenFile(filepath.Join(home, "events"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
@@ -138,13 +142,13 @@ func TestRealServiceCycle(t *testing.T) {
 		return s
 	}
 	events := func(name string) int {
-		data, _ := os.ReadFile(filepath.Join(home, "events"))
+		data, _ := os.ReadFile(filepath.Join(home, "agent", "events"))
 		return strings.Count(string(data), name+"\n")
 	}
 	setMode := func(mode string) {
 		t.Helper()
-		os.Remove(filepath.Join(home, "events"))
-		if err := os.WriteFile(filepath.Join(home, "mode"), []byte(mode), 0o644); err != nil {
+		os.Remove(filepath.Join(home, "agent", "events"))
+		if err := os.WriteFile(filepath.Join(home, "agent", "mode"), []byte(mode), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

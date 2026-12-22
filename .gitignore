@@ -2,3 +2,4 @@
 /nuntius
 /nuntius.exe
 *.tmp
+/web/node_modules/

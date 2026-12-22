@@ -17,14 +17,11 @@ import (
 	"time"
 
 	"nuntius/internal/core/model"
-	"nuntius/internal/core/port"
 )
 
-type windowsCollector struct{}
+type nativeCollector struct{ sockets bool }
 
-func newNativeCollector() port.Collector { return windowsCollector{} }
-
-func (windowsCollector) Collect(ctx context.Context) (model.NetworkState, error) {
+func (c nativeCollector) Collect(ctx context.Context) (model.NetworkState, error) {
 	host, err := os.Hostname()
 	if err != nil {
 		return model.NetworkState{}, err
@@ -46,6 +43,9 @@ func (windowsCollector) Collect(ctx context.Context) (model.NetworkState, error)
 		state.DNS = dns
 	} else {
 		state.Warnings = append(state.Warnings, "dns: "+err.Error())
+	}
+	if !c.sockets {
+		return state, nil
 	}
 	if listeners, conns, err := windowsSockets(ctx); err == nil {
 		state.Listeners, state.Connections = listeners, conns

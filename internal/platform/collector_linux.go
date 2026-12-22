@@ -14,14 +14,11 @@ import (
 	"time"
 
 	"nuntius/internal/core/model"
-	"nuntius/internal/core/port"
 )
 
-type linuxCollector struct{}
+type nativeCollector struct{ sockets bool }
 
-func newNativeCollector() port.Collector { return linuxCollector{} }
-
-func (linuxCollector) Collect(ctx context.Context) (model.NetworkState, error) {
+func (c nativeCollector) Collect(ctx context.Context) (model.NetworkState, error) {
 	host, err := os.Hostname()
 	if err != nil {
 		return model.NetworkState{}, err
@@ -37,6 +34,9 @@ func (linuxCollector) Collect(ctx context.Context) (model.NetworkState, error) {
 		state.DNS = dns
 	} else {
 		state.Warnings = append(state.Warnings, "dns: "+err.Error())
+	}
+	if !c.sockets {
+		return state, nil
 	}
 	if listeners, conns, err := linuxSockets(ctx); err == nil {
 		state.Listeners, state.Connections = listeners, conns

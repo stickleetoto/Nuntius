@@ -33,12 +33,13 @@ const (
 
 // Audit actions and outcomes.
 const (
-	ActionInit   = "hub_init"
-	ActionCode   = "code_create"
-	ActionEnroll = "enroll"
-	ActionRenew  = "renew"
-	ActionRevoke = "revoke"
-	ActionReport = "report"
+	ActionInit    = "hub_init"
+	ActionCode    = "code_create"
+	ActionConnect = "connect"
+	ActionEnroll  = "enroll"
+	ActionRenew   = "renew"
+	ActionRevoke  = "revoke"
+	ActionReport  = "report"
 
 	OutcomeOK      = "ok"
 	OutcomeRefused = "refused"

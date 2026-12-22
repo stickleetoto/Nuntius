@@ -1,6 +1,6 @@
 # Hub protocol, version 1
 
-Devices talk to a hub with HTTP/1.1 over TLS 1.3. All bodies are JSON. The types are in [`internal/hubapi`](../../internal/hubapi/hubapi.go).
+Devices talk to a hub with HTTP/1.1 over TLS 1.3. A device uses one connection; the hub refuses more than four per device. All bodies are JSON. The types are in [`internal/hubapi`](../../internal/hubapi/hubapi.go).
 
 | Request | Port | Client certificate | Body limit |
 | --- | --- | --- | --- |
@@ -40,7 +40,7 @@ The request holds a new certificate request, the answer the new certificate. The
 | 400 | `unsupported_protocol` | Keeps the queue and retries slowly |
 | 403 | `enrollment_refused` | Stops. The user needs a new code |
 | 403 | `revoked`, `not_enrolled` | Stops with exit code 78 |
-| 429 | `rate_limited` | Waits for `Retry-After` |
+| 429 | `rate_limited` | Waits for `Retry-After`. The hub closes the connection |
 | 503 | `unavailable` | Keeps the queue and retries |
 
 Unknown fields are ignored on both sides. Adding a field keeps version 1.

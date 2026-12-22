@@ -28,6 +28,8 @@ const (
 
 	maxReportConnections = 256
 	maxEnrollConnections = 16
+	// A device needs one, and a second one while it changes its certificate.
+	maxDeviceConnections = 4
 	shutdownGrace        = 5 * time.Second
 )
 
@@ -62,6 +64,7 @@ type Server struct {
 	audit     *auditor
 
 	requests, bytes, enrollments *limiter
+	connections                  *deviceSlots
 
 	report, enroll net.Listener
 
@@ -95,6 +98,7 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		requests:    newLimiter(max(o.Limits.RequestsPerMinute/3, 1), o.Limits.RequestsPerMinute),
 		bytes:       newLimiter(o.Limits.BytesPerMinute, o.Limits.BytesPerMinute),
 		enrollments: newLimiter(o.Limits.EnrollPerMinute, o.Limits.EnrollPerMinute),
+		connections: &deviceSlots{open: map[string]int{}, max: maxDeviceConnections},
 	}
 	s.audit = &auditor{store: o.Store, log: s.log, every: 10 * time.Minute, pending: map[string]*pendingRefusal{}}
 	if s.now().After(authority.Certificate.NotAfter) {
@@ -162,12 +166,17 @@ func (s *Server) EnrollAddr() net.Addr {
 
 // Run serves until ctx ends, then lets running requests finish.
 func (s *Server) Run(ctx context.Context) error {
-	base := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{"http/1.1"}, GetCertificate: s.certificate}
+	base := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{"http/1.1"}, GetCertificate: s.certificate, Time: s.now}
 	reports := http.NewServeMux()
 	reports.HandleFunc("POST "+hubapi.PathReport, s.handleReport)
 	reports.HandleFunc("POST "+hubapi.PathRenew, s.handleRenew)
 	strict := base.Clone()
 	strict.ClientAuth, strict.ClientCAs = tls.RequireAndVerifyClientCert, s.authority.Pool()
+	strict.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		config := strict.Clone()
+		config.VerifyConnection = func(state tls.ConnectionState) error { return s.admitConnection(hello.Conn, state) }
+		return config, nil
+	}
 
 	servers := []*http.Server{s.server(reports)}
 	listeners := []net.Listener{tls.NewListener(s.report, strict)}
@@ -195,6 +204,17 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	s.audit.flush()
 	return err
+}
+
+// admitConnection runs at the end of a handshake with a valid certificate.
+func (s *Server) admitConnection(conn net.Conn, state tls.ConnectionState) error {
+	id, _ := pki.NodeID(state.PeerCertificates[0])
+	if !s.connections.take(id) {
+		s.audit.refuse(model.AuditEntry{Time: s.now(), Action: ActionConnect, Actor: "node:" + id, NodeID: id, Remote: remoteHost(conn.RemoteAddr().String()), Reason: "too_many_connections"})
+		return errors.New("this device has too many open connections")
+	}
+	conn.(*limitConn).onClose(func() { s.connections.release(id) })
+	return nil
 }
 
 func (s *Server) server(handler http.Handler) *http.Server {
@@ -251,7 +271,7 @@ func (h handshakeLog) Write(p []byte) (int, error) {
 	}
 	if reason != "" {
 		address, _, _ := strings.Cut(rest, ": ")
-		h.s.audit.refuse(model.AuditEntry{Time: h.s.now(), Action: "connect", Actor: "unknown", Remote: remoteHost(address), Reason: reason})
+		h.s.audit.refuse(model.AuditEntry{Time: h.s.now(), Action: ActionConnect, Actor: "unknown", Remote: remoteHost(address), Reason: reason})
 	}
 	return len(p), nil
 }
@@ -274,6 +294,8 @@ func replyError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func replyLimited(w http.ResponseWriter, wait time.Duration) {
+	// A device that has to wait must not occupy a connection meanwhile.
+	w.Header().Set("Connection", "close")
 	w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
 	replyError(w, http.StatusTooManyRequests, hubapi.CodeLimited, "too many requests")
 }

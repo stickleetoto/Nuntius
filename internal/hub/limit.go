@@ -86,7 +86,7 @@ func (l *limitListener) Accept() (net.Conn, error) {
 		<-l.slots
 		return nil, err
 	}
-	return &limitConn{Conn: conn, release: sync.OnceFunc(func() { <-l.slots })}, nil
+	return &limitConn{Conn: conn, atClose: []func(){func() { <-l.slots }}}, nil
 }
 
 func (l *limitListener) Close() error {
@@ -96,12 +96,56 @@ func (l *limitListener) Close() error {
 
 type limitConn struct {
 	net.Conn
-	release func()
+	mu      sync.Mutex
+	closed  bool
+	atClose []func()
+}
+
+func (c *limitConn) onClose(release func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		release()
+		return
+	}
+	c.atClose = append(c.atClose, release)
 }
 
 func (c *limitConn) Close() error {
-	defer c.release()
-	return c.Conn.Close()
+	err := c.Conn.Close()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	for _, release := range c.atClose {
+		release()
+	}
+	c.atClose = nil
+	return err
+}
+
+// deviceSlots bounds how many connections one device keeps open.
+type deviceSlots struct {
+	mu   sync.Mutex
+	open map[string]int
+	max  int
+}
+
+func (d *deviceSlots) take(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.open[id] >= d.max {
+		return false
+	}
+	d.open[id]++
+	return true
+}
+
+func (d *deviceSlots) release(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.open[id]--; d.open[id] == 0 {
+		delete(d.open, id)
+	}
 }
 
 // auditor writes changes at once and groups repeated refusals, so a device

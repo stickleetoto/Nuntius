@@ -339,6 +339,72 @@ func TestLimitsArePerDevice(t *testing.T) {
 	}
 }
 
+func TestLimitedAnswerClosesTheConnection(t *testing.T) {
+	h := startHub(t, Limits{RequestsPerMinute: 1, BytesPerMinute: 1 << 20, EnrollPerMinute: 10})
+	d := h.mustEnroll("pi")
+	for range 2 {
+		h.report(d, observation(t, d.id))
+	}
+	response, err := d.client.Post("https://"+h.server.ReportAddr().String()+hubapi.PathReport, "application/json", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusTooManyRequests || !response.Close || response.Header.Get("Retry-After") == "" {
+		t.Fatal(response.Status, response.Close, response.Header)
+	}
+}
+
+// dial opens a connection and waits until the hub answered the handshake.
+func (h *testHub) dial(d *testDevice) (*tls.Conn, error) {
+	h.t.Helper()
+	conn, err := tls.Dial("tcp", h.server.ReportAddr().String(), d.client.Transport.(*http.Transport).TLSClientConfig)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { conn.Close() })
+	// In TLS 1.3 the client learns only from the first answer whether the
+	// server accepted its certificate.
+	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: hub\r\n\r\n")); err != nil {
+		return conn, err
+	}
+	_, err = conn.Read(make([]byte, 1))
+	return conn, err
+}
+
+func TestConnectionsArePerDevice(t *testing.T) {
+	h := startHub(t, Limits{})
+	noisy, quiet := h.mustEnroll("noisy"), h.mustEnroll("quiet")
+	var open []*tls.Conn
+	for range maxDeviceConnections {
+		conn, err := h.dial(noisy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open = append(open, conn)
+	}
+	for range 3 {
+		if _, err := h.dial(noisy); err == nil {
+			t.Fatal("no limit")
+		}
+	}
+	if _, status, code := h.report(quiet, observation(t, quiet.id)); status != http.StatusOK {
+		t.Fatal(status, code)
+	}
+	if h.refusals("too_many_connections") != 1 {
+		t.Fatal("refusal is missing from the audit trail")
+	}
+	open[0].Close()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := h.dial(noisy); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a closed connection still counts")
+		}
+	}
+}
+
 func TestBadRequests(t *testing.T) {
 	h := startHub(t, Limits{RequestsPerMinute: 600, BytesPerMinute: 64 << 20, EnrollPerMinute: 60})
 	d := h.mustEnroll("pi")

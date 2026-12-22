@@ -372,6 +372,8 @@ type processes struct {
 	starts  int
 	// failStop makes Stop fail without stopping anything.
 	failStop bool
+	// failStart makes Start fail, as when the service manager is not available.
+	failStart bool
 }
 
 func (p *processes) Install(context.Context, osservice.Definition) error { return nil }
@@ -392,6 +394,9 @@ func (p *processes) running() bool {
 func (p *processes) Start(context.Context, string) error {
 	if p.running() {
 		return nil
+	}
+	if p.failStart {
+		return errors.New("the service manager does not answer")
 	}
 	p.starts++
 	p.command = exec.Command(p.executable, map[string][]string{osservice.Agent: {"agent", "run"}, osservice.Hub: {"hub", "serve"}}[p.role]...)

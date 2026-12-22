@@ -104,6 +104,39 @@ func TestInterruptedRollbackIsFinished(t *testing.T) {
 	}
 }
 
+// A return is finished when the services run, not when the files are back.
+func TestRollbackStaysOpenUntilServicesRun(t *testing.T) {
+	ctx := context.Background()
+	for _, point := range []string{"", "Stopping"} {
+		u, service := withService(t)
+		u.HealthWait = 200 * time.Millisecond
+		if point == "" {
+			if _, err := u.Apply(ctx, healthyRelease(t, "1.0.0"), unsigned); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			interrupt(t, u, point, func(u Updater) { u.Apply(ctx, healthyRelease(t, "1.0.0"), unsigned) })
+			service.Stop(ctx, service.role)
+		}
+		service.failStart = true
+		for range 2 {
+			if _, _, err := u.Rollback(ctx, false); err == nil || !strings.Contains(err.Error(), "repeat nuntius update rollback") {
+				t.Fatalf("%q: got %v", point, err)
+			}
+			if r, err := u.Check(ctx, healthyRelease(t, "1.0.0"), unsigned); err != nil || !strings.Contains(strings.Join(r.Problems, " "), "these services may be off: agent") {
+				t.Fatalf("%q: got %v, %q", point, err, r.Problems)
+			}
+		}
+		service.failStart = false
+		if _, to, err := u.Rollback(ctx, false); err != nil || to != "0.9.0" {
+			t.Fatalf("%q: to %q: %v", point, to, err)
+		}
+		if v := installedVersion(t, u); v != "0.9.0" || !service.running() {
+			t.Fatalf("%q: installed %s, running %v", point, v, service.running())
+		}
+	}
+}
+
 // Windows has no installed program between the two renames of replace.
 func TestRollbackWithoutInstalledProgram(t *testing.T) {
 	ctx := context.Background()

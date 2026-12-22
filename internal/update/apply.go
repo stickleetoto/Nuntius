@@ -76,7 +76,7 @@ func (u Updater) install(ctx context.Context, p plan, staged string) error {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	resume := func(cause error, stopped []Service) error {
-		return errors.Join(cause, u.startAll(ctx, stopped), u.closeJournal())
+		return errors.Join(cause, u.finish(ctx, stopped))
 	}
 	for i, service := range running {
 		u.log("Stopping %s", service)
@@ -162,7 +162,7 @@ func (u Updater) Rollback(ctx context.Context, restoreAll bool) (from, to string
 	ctx = context.WithoutCancel(ctx)
 	// The previous program is in place. Only the end is missing.
 	if open != nil && installed == open.SHA256 && (!open.Rollback || noBackup != nil) {
-		return open.To, open.From, errors.Join(u.startAll(ctx, services), u.closeJournal())
+		return open.To, open.From, u.finish(ctx, services)
 	}
 	switch {
 	case noBackup != nil:
@@ -215,13 +215,26 @@ func (u Updater) restore(ctx context.Context, saved backup, homes []string, serv
 	if err := replace(u.Executable, staged); err != nil {
 		problems, incomplete = append(problems, err), true
 	}
-	problems = append(problems, u.startAll(ctx, services))
+	if err := u.startAll(ctx, services); err != nil {
+		problems, incomplete = append(problems, err), true
+	}
 	if incomplete {
-		problems = append(problems, errors.New("this is not finished: solve the problem and repeat nuntius update rollback"))
+		problems = append(problems, errUnfinished)
 	} else {
 		problems = append(problems, saved.close(), u.closeJournal())
 	}
 	return errors.Join(problems...)
+}
+
+var errUnfinished = errors.New("this is not finished: solve the problem and repeat nuntius update rollback")
+
+// finish starts the services when nothing else is left to do. The journal stays
+// until they run, so that the work can be repeated and check reports it.
+func (u Updater) finish(ctx context.Context, services []Service) error {
+	if err := u.startAll(ctx, services); err != nil {
+		return errors.Join(err, errUnfinished)
+	}
+	return u.closeJournal()
 }
 
 func (u Updater) startAll(ctx context.Context, services []Service) error {

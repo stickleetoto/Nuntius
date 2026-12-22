@@ -33,7 +33,7 @@ func (s NodeService) now() time.Time {
 
 // AddLocal registers this device and creates its permanent ID on first use.
 func (s NodeService) AddLocal(ctx context.Context, alias, group string) (model.Node, error) {
-	if err := validLabels(alias, group); err != nil {
+	if err := ValidateLabels(alias, group); err != nil {
 		return model.Node{}, err
 	}
 	// Refuse a taken alias before creating an ID, so a failed first
@@ -58,7 +58,7 @@ func (s NodeService) Add(ctx context.Context, node model.Node) (model.Node, erro
 	if !ValidID(NodeIDPrefix, node.ID) {
 		return model.Node{}, errors.New("node ID must look like node- followed by 32 hexadecimal digits")
 	}
-	if err := validLabels(node.Alias, node.Group); err != nil {
+	if err := ValidateLabels(node.Alias, node.Group); err != nil {
 		return model.Node{}, err
 	}
 	node.RegisteredAt = s.now()
@@ -204,7 +204,8 @@ func aliasFree(nodes []model.Node, alias, except string) error {
 	return nil
 }
 
-func validLabels(alias, group string) error {
+// ValidateLabels checks a device name and an optional group.
+func ValidateLabels(alias, group string) error {
 	if err := validAlias(strings.TrimSpace(alias)); err != nil {
 		return err
 	}

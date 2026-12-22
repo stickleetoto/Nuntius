@@ -9,6 +9,7 @@ import (
 	"nuntius/internal/agent"
 	"nuntius/internal/core/model"
 	"nuntius/internal/hubapi"
+	"nuntius/internal/osservice"
 	"nuntius/pkg/version"
 )
 
@@ -17,9 +18,6 @@ const agentUsage = `usage:
   nuntius agent run [--interval 5m]
   nuntius agent run --once
   nuntius agent status`
-
-// exitRefused tells a service manager that restarting cannot help.
-const exitRefused = 78
 
 func (a *App) runAgent(ctx context.Context, args []string, jsonMode bool) error {
 	if len(args) == 0 {
@@ -81,14 +79,29 @@ func (a *App) agentRun(ctx context.Context, args []string, _ bool) error {
 	if err != nil {
 		return err
 	}
-	runner := &agent.Agent{Store: a.agent, Log: a.err, Capture: func(ctx context.Context) (model.Observation, error) {
-		return a.observations.Capture(ctx, model.DetailBasic)
-	}}
-	if o.flags["--once"] {
-		return runner.Once(ctx)
+	// The log is chosen late, because a Windows service has no error output.
+	runner := func() *agent.Agent {
+		return &agent.Agent{Store: a.agent, Log: a.err, Capture: func(ctx context.Context) (model.Observation, error) {
+			return a.observations.Capture(ctx, model.DetailBasic)
+		}}
 	}
-	return runner.Run(ctx, interval)
+	if o.flags["--once"] {
+		return refusal(runner().Once(ctx))
+	}
+	return a.runRole(ctx, osservice.Agent, func(ctx context.Context) error { return refusal(runner().Run(ctx, interval)) })
 }
+
+// refusal marks an error that a restart cannot solve.
+func refusal(err error) error {
+	if errors.As(err, new(*agent.RefusedError)) {
+		return refusedError{err}
+	}
+	return err
+}
+
+type refusedError struct{ error }
+
+func (e refusedError) Unwrap() []error { return []error{e.error, osservice.ErrRefused} }
 
 func (a *App) agentStatus(ctx context.Context, args []string, jsonMode bool) error {
 	if len(args) != 0 {

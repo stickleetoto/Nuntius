@@ -19,6 +19,7 @@ import (
 	"nuntius/internal/core/service"
 	"nuntius/internal/osservice"
 	"nuntius/internal/release"
+	"nuntius/internal/storage/hubstore"
 	"nuntius/internal/storage/jsonstore"
 	"nuntius/internal/storage/nodestore"
 )
@@ -518,11 +519,18 @@ func TestStateSchemasMatchTheStores(t *testing.T) {
 	if _, err := (service.SnapshotService{Collector: noNetwork{}, Storage: jsonstore.New(home)}).Create(ctx, "x"); err != nil {
 		t.Fatal(err)
 	}
+	hub := hubstore.New(home)
+	if _, err := hub.Init(ctx, hubstore.Config{CertificateDays: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Update(ctx, func(*hubstore.State) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	found, err := scanState(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]int{"node": StateSchemas["node"], "snapshots": StateSchemas["snapshots"]}; !maps.Equal(found, want) {
+	if want := StateSchemas; !maps.Equal(found, want) {
 		t.Fatalf("the stores write %v, StateSchemas says %v", found, want)
 	}
 }

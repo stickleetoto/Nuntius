@@ -61,8 +61,10 @@ type PingResult struct {
 	Family     AddressFamily `json:"family,omitempty"`
 	StartedAt  time.Time     `json:"started_at"`
 	DurationMS int64         `json:"duration_ms"`
-	Sent       int           `json:"sent"`
-	Received   int           `json:"received"`
+	// Method is "command" for the ping program or "native" for direct ICMP.
+	Method   string `json:"method,omitempty"`
+	Sent     int    `json:"sent"`
+	Received int    `json:"received"`
 	// Unparsed samples count in Sent but not in LossPercent.
 	Unparsed    int           `json:"unparsed,omitempty"`
 	LossPercent float64       `json:"loss_percent"`
@@ -98,8 +100,10 @@ type TraceResult struct {
 	Reached        bool          `json:"reached"`
 	Tool           string        `json:"tool,omitempty"`
 	ProbeTimeoutMS int64         `json:"probe_timeout_ms,omitempty"`
-	Protocol       string        `json:"protocol,omitempty"`
-	Hops           []TraceHop    `json:"hops"`
+	// Method is "command" for an operating system tool.
+	Method   string     `json:"method,omitempty"`
+	Protocol string     `json:"protocol,omitempty"`
+	Hops     []TraceHop `json:"hops"`
 	// Unparsed is set when the tool finished but no hop could be read.
 	Unparsed bool `json:"unparsed,omitempty"`
 	// Incomplete is set when the time limit ended the trace early.

@@ -13,6 +13,8 @@ import (
 	"nuntius/internal/core/model"
 )
 
+const methodCommand = "command"
+
 type commandPathProbe struct{}
 
 func NewPathProbe() *commandPathProbe { return &commandPathProbe{} }
@@ -25,7 +27,7 @@ type traceTool struct {
 }
 
 func (p *commandPathProbe) Ping(ctx context.Context, address netip.Addr, count int, timeout time.Duration) (model.PingResult, error) {
-	var result model.PingResult
+	result := model.PingResult{Method: methodCommand}
 	name, args := pingCommand(address, timeout)
 	if _, err := exec.LookPath(name); err != nil {
 		return result, commandNotFound(name)
@@ -115,7 +117,7 @@ func summarizePing(result *model.PingResult) {
 }
 
 func (p *commandPathProbe) Trace(ctx context.Context, address netip.Addr, maxHops int, timeout time.Duration) (model.TraceResult, error) {
-	result := model.TraceResult{Hops: []model.TraceHop{}}
+	result := model.TraceResult{Method: methodCommand, Hops: []model.TraceHop{}}
 	tool, err := findTool(traceTools(address, maxHops, timeout))
 	if err != nil {
 		return result, err

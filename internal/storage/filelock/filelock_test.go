@@ -6,15 +6,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
+// The shared value is a file, as in real use. The race detector does not treat
+// an operating system lock as synchronization between goroutines.
 func TestAcquireExcludesOtherHolders(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state.lock")
-	counter, wg := 0, sync.WaitGroup{}
+	dir := t.TempDir()
+	path, counter := filepath.Join(dir, "state.lock"), filepath.Join(dir, "counter")
+	if err := os.WriteFile(counter, []byte("0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
 	for range 10 {
 		wg.Add(1)
 		go func() {
@@ -25,14 +32,21 @@ func TestAcquireExcludesOtherHolders(t *testing.T) {
 				return
 			}
 			defer release()
-			seen := counter
+			data, err := os.ReadFile(counter)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			n, _ := strconv.Atoi(string(data))
 			time.Sleep(time.Millisecond)
-			counter = seen + 1
+			if err := os.WriteFile(counter, []byte(strconv.Itoa(n+1)), 0o600); err != nil {
+				t.Error(err)
+			}
 		}()
 	}
 	wg.Wait()
-	if counter != 10 {
-		t.Fatalf("lost updates: %d", counter)
+	if data, _ := os.ReadFile(counter); string(data) != "10" {
+		t.Fatalf("lost updates: %s", data)
 	}
 }
 

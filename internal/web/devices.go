@@ -29,7 +29,7 @@ type hubInfo struct {
 
 func (s *Server) getHub(context.Context, *http.Request, query) (any, error) {
 	out := hubInfo{APIVersion: 1, ToolVersion: version.Version}
-	out.Features.History = s.history != nil
+	out.Features.History, out.Features.Incidents = s.history != nil, s.incidents != nil
 	return out, nil
 }
 

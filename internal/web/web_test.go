@@ -153,7 +153,7 @@ func TestSecurityHeaders(t *testing.T) {
 }
 
 func TestParameters(t *testing.T) {
-	s := newTest(Options{Devices: oneDevice(), History: history.New(t.TempDir())})
+	s := newTest(Options{Devices: oneDevice(), History: history.New(t.TempDir()), Incidents: &fakeIncidents{}})
 	base := "/api/v1/devices/" + nodeID(1)
 	day := "from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"
 	series := "&target=web&metric=echo_rtt&unit=ms"
@@ -181,6 +181,12 @@ func TestParameters(t *testing.T) {
 		base + "/hourly?from=2026-01-01T00:00:00Z&to=2026-04-04T00:00:01Z" + series:       400,
 		base + "/measurements?from=2026-01-01T00:00:00Z&to=2026-01-04T00:00:00Z" + series: 200,
 		base + "/measurements?from=2026-01-01T00:00:00Z&to=2026-01-04T00:00:01Z" + series: 400,
+		"/api/v1/incidents":                           200,
+		"/api/v1/incidents?state=open":                400,
+		"/api/v1/incidents?limit=501":                 400,
+		"/api/v1/incidents?cursor=bad":                400,
+		"/api/v1/incidents?from=2026-01-01":           400,
+		"/api/v1/incidents?from=2026-01-01T00:00:00Z": 400,
 	} {
 		if w := request(t, s, "GET", target, nil); w.Code != want {
 			t.Errorf("%s: %d %s", target, w.Code, w.Body)
@@ -224,7 +230,7 @@ func TestOptionalSources(t *testing.T) {
 	if f := get(t, s, "/api/v1/hub", 200)["features"].(map[string]any); f["history"] != false || f["incidents"] != false {
 		t.Fatal(f)
 	}
-	for _, path := range []string{"/api/v1/devices/" + nodeID(1) + "/series"} {
+	for _, path := range []string{"/api/v1/incidents", "/api/v1/devices/" + nodeID(1) + "/series"} {
 		if out := get(t, s, path, 501); out["code"] != "not_available" {
 			t.Fatal(out)
 		}

@@ -29,17 +29,19 @@ const (
 type Options struct {
 	Listen  string
 	Devices Devices
-	// History may be nil. The dashboard then says so.
-	History History
-	Log     io.Writer
+	// History and Incidents may be nil. The dashboard then says so.
+	History   History
+	Incidents Incidents
+	Log       io.Writer
 }
 
 type Server struct {
-	devices  Devices
-	history  History
-	log      *log.Logger
-	mux      *http.ServeMux
-	listener net.Listener
+	devices   Devices
+	history   History
+	incidents Incidents
+	log       *log.Logger
+	mux       *http.ServeMux
+	listener  net.Listener
 
 	statusMu sync.Mutex
 	status   []model.HubNodeStatus
@@ -64,7 +66,7 @@ func newHandler(o Options) *Server {
 		o.Log = io.Discard
 	}
 	s := &Server{
-		devices: o.Devices, history: o.History,
+		devices: o.Devices, history: o.History, incidents: o.Incidents,
 		log: log.New(o.Log, "", log.LstdFlags), mux: http.NewServeMux(), reuse: statusReuse,
 	}
 	s.routes()

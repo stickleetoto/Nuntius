@@ -16,13 +16,7 @@ type EnvironmentProbe struct{}
 
 func (EnvironmentProbe) InspectEnvironment(ctx context.Context, identifiers bool) (model.EnvironmentReport, error) {
 	r := model.EnvironmentReport{CapturedAt: time.Now().UTC(), OS: runtime.GOOS, Links: []model.Link{}, ProxyVariables: proxyVariables(os.Getenv), Firewalls: []model.Firewall{}}
-	ifs, err := net.Interfaces()
-	if err != nil {
-		return r, err
-	}
-	for _, iface := range ifs {
-		r.Links = append(r.Links, model.Link{Name: iface.Name, Index: iface.Index, Up: iface.Flags&net.FlagUp != 0, MTU: iface.MTU})
-	}
+	collectLinks(&r, net.Interfaces)
 	switch runtime.GOOS {
 	case "darwin":
 		macEnvironment(ctx, &r, identifiers)
@@ -53,4 +47,15 @@ func inspectCommand(ctx context.Context, name string, args ...string) (string, b
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err == nil
+}
+
+func collectLinks(r *model.EnvironmentReport, list func() ([]net.Interface, error)) {
+	ifs, err := list()
+	if err != nil {
+		r.Warnings = append(r.Warnings, "Interface details unavailable: "+err.Error())
+		return
+	}
+	for _, iface := range ifs {
+		r.Links = append(r.Links, model.Link{Name: iface.Name, Index: iface.Index, Up: iface.Flags&net.FlagUp != 0, MTU: iface.MTU})
+	}
 }

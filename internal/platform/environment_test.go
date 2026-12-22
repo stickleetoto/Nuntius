@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"errors"
+	"net"
 	"reflect"
 	"testing"
 
@@ -59,5 +61,13 @@ func TestMacHardwareAndMedia(t *testing.T) {
 		if macMediaSpeed(out) != want {
 			t.Fatal(out)
 		}
+	}
+}
+
+func TestPartialEnvironmentOnInterfaceFailure(t *testing.T) {
+	r := model.EnvironmentReport{ProxyVariables: []string{"HTTP_PROXY"}}
+	collectLinks(&r, func() ([]net.Interface, error) { return nil, errors.New("unavailable") })
+	if len(r.Warnings) != 1 || len(r.Links) != 0 || len(r.ProxyVariables) != 1 {
+		t.Fatal(r)
 	}
 }

@@ -4,6 +4,8 @@
 
 Nuntius is a read-oriented network diagnostic utility for Windows, Linux, and macOS. The CLI and MCP server share the same core services and structured models.
 
+[Roadmap · v0.6–v2.0 버전별 기획](ROADMAP.md#release-plan)
+
 ## v0.5 commands
 
 ```text

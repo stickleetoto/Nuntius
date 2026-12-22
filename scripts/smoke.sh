@@ -39,7 +39,7 @@ mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"
     '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nuntius_node_observation","arguments":{"node":"smoke device"}}}' > "$work/mcp.ndjson"
 test "$(wc -l < "$work/mcp.ndjson")" -eq 4
 grep -q "\"version\":\"$want\"" "$work/mcp.ndjson"
-for tool in env history info dns routes ports connections snapshot list_snapshots show_snapshot diff doctor ping trace path watch_once nodes node_observation node_comparisons; do
+for tool in env history info dns routes ports connections snapshot list_snapshots show_snapshot diff doctor ping trace path watch_once nodes node_observation node_comparisons hub_nodes; do
   grep -q "\"name\":\"nuntius_$tool\"" "$work/mcp.ndjson" || { echo "missing MCP tool nuntius_$tool"; exit 1; }
 done
 test "$(grep -c '"isError":false' "$work/mcp.ndjson")" -eq 2

@@ -110,8 +110,8 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if n := len(request.Observations); n < 1 || n > hubapi.MaxBatch || request.SentAt.IsZero() {
-		replyError(w, http.StatusBadRequest, hubapi.CodeInvalid, fmt.Sprintf("a report needs sent_at and 1 to %d observations", hubapi.MaxBatch))
+	if n := len(request.Observations) + len(request.Measurements); n < 1 || n > hubapi.MaxBatch || request.SentAt.IsZero() {
+		replyError(w, http.StatusBadRequest, hubapi.CodeInvalid, fmt.Sprintf("a report needs sent_at and 1 to %d observations and measurements", hubapi.MaxBatch))
 		return
 	}
 	interval := min(max(time.Duration(request.IntervalSeconds)*time.Second, hubapi.MinInterval), hubapi.MaxInterval)
@@ -132,20 +132,60 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		stored, err := s.store.SaveReport(r.Context(), model.HubReport{
 			ReceivedAt: received, SentAt: request.SentAt.UTC(), IntervalSeconds: int(interval / time.Second), Observation: observation,
 		})
-		switch {
-		case errors.Is(err, port.ErrConflict):
-			response.Results = append(response.Results, hubapi.ReportResult{Status: hubapi.Rejected, Reason: "observation ID is already used"})
-		case err != nil:
+		result, err := saveResult(stored, err)
+		if err != nil {
 			// Entries stored so far count as duplicates when the device retries.
 			s.unavailable(w, err)
 			return
-		case stored:
-			response.Results = append(response.Results, hubapi.ReportResult{Status: hubapi.Stored})
-		default:
-			response.Results = append(response.Results, hubapi.ReportResult{Status: hubapi.Duplicate})
 		}
+		response.Results = append(response.Results, result)
+	}
+	clock := plausibleClock(request.Clock, request.SentAt.Sub(received))
+	for _, raw := range request.Measurements {
+		measurement, err := service.DecodeMeasurement(raw)
+		if err == nil && measurement.NodeID != d.node.ID {
+			err = errors.New("measurement belongs to another device")
+		}
+		if err != nil {
+			response.MeasurementResults = append(response.MeasurementResults, hubapi.ReportResult{Status: hubapi.Rejected, Reason: err.Error()})
+			continue
+		}
+		stored, err := s.store.SaveMeasurement(r.Context(), model.HubMeasurement{ReceivedAt: received, Clock: clock, Measurement: measurement})
+		result, err := saveResult(stored, err)
+		if err != nil {
+			s.unavailable(w, err)
+			return
+		}
+		response.MeasurementResults = append(response.MeasurementResults, result)
 	}
 	reply(w, http.StatusOK, response)
+}
+
+func saveResult(stored bool, err error) (hubapi.ReportResult, error) {
+	switch {
+	case errors.Is(err, port.ErrConflict):
+		return hubapi.ReportResult{Status: hubapi.Rejected, Reason: "the ID is already used"}, nil
+	case stored:
+		return hubapi.ReportResult{Status: hubapi.Stored}, err
+	}
+	return hubapi.ReportResult{Status: hubapi.Duplicate}, err
+}
+
+// maxTransit is longer than a device waits for an answer.
+const maxTransit = 40 * time.Second
+
+// plausibleClock drops an estimate that does not fit this request, for example
+// because the device clock was set since it was made. The apparent offset is
+// the true one minus the time the request needed.
+func plausibleClock(claimed *model.ClockEstimate, apparent time.Duration) *model.ClockEstimate {
+	if claimed == nil || claimed.ErrorMS < 0 || claimed.ErrorMS > float64(maxTransit/time.Millisecond) {
+		return nil
+	}
+	seen := float64(apparent) / float64(time.Millisecond)
+	if claimed.OffsetMS+claimed.ErrorMS < seen || claimed.OffsetMS-claimed.ErrorMS > seen+float64(maxTransit/time.Millisecond) {
+		return nil
+	}
+	return claimed
 }
 
 func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {

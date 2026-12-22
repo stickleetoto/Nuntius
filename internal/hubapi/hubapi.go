@@ -5,6 +5,8 @@ package hubapi
 import (
 	"encoding/json"
 	"time"
+
+	"nuntius/internal/core/model"
 )
 
 const (
@@ -56,6 +58,10 @@ type ReportRequest struct {
 	SentAt          time.Time         `json:"sent_at"`
 	IntervalSeconds int               `json:"interval_seconds"`
 	Observations    []json.RawMessage `json:"observations"`
+	// Measurements are results of approved targets. Hubs before v0.8 ignore them.
+	Measurements []json.RawMessage `json:"measurements,omitempty"`
+	// Clock is absent until the device completed one exchange with this hub.
+	Clock *model.ClockEstimate `json:"clock,omitempty"`
 }
 
 type ResultStatus string
@@ -67,11 +73,14 @@ const (
 	Rejected ResultStatus = "rejected"
 )
 
-// ReportResponse has one result per observation, in request order.
+// ReportResponse has one result per observation and per measurement, in request
+// order.
 type ReportResponse struct {
 	Protocol   int            `json:"protocol"`
 	ReceivedAt time.Time      `json:"received_at"`
 	Results    []ReportResult `json:"results"`
+	// MeasurementResults is absent in answers of hubs before v0.8.
+	MeasurementResults []ReportResult `json:"measurement_results,omitempty"`
 }
 
 type ReportResult struct {

@@ -15,7 +15,8 @@ test "$got" = "$want" || { echo "version: got $got, want $want"; exit 1; }
 "$bin" info --json > "$work/info.json"
 grep -q '"captured_at"' "$work/info.json"
 "$bin" snapshot before > /dev/null
-"$bin" show before --json | grep -q '"schema_version": 1'
+"$bin" show before --json > "$work/snapshot.json"
+grep -q '"schema_version": 1' "$work/snapshot.json"
 "$bin" diff before before | grep -q 'No network changes'
 "$bin" history --json | grep -q '^\[\]$'
 if "$bin" no-such-command 2> /dev/null; then echo "unknown command succeeded"; exit 1; fi

@@ -80,3 +80,25 @@ func TestSeriesWithoutBasisHaveNoDifference(t *testing.T) {
 		t.Errorf("loss is still known: %+v", got.B)
 	}
 }
+
+func TestMostlySeparateSeriesAreNotCompared(t *testing.T) {
+	start := time.Unix(1_000_000, 0)
+	series := func(id string, minutes ...int) model.DeviceSeries {
+		none, rtt := time.Duration(0), 1.0
+		s := model.DeviceSeries{NodeID: id, ClockError: &none}
+		for _, minute := range minutes {
+			s.Points = append(s.Points, model.SeriesPoint{At: start.Add(time.Duration(minute) * time.Minute), RTTMS: &rtt})
+		}
+		return s
+	}
+	early, late := []int{0, 100}, []int{0, 100}
+	for i := 1; i <= 8; i++ {
+		early, late = append(early, i), append(late, 90+i)
+	}
+	if got := CompareSeries(series("a", early...), series("b", late...)); got.Comparable || got.Reason != model.SeriesNoOverlap {
+		t.Fatalf("compared the morning of one device with the evening of the other: %+v", got)
+	}
+	if got := CompareSeries(series("a", early...), series("b", early...)); !got.Comparable {
+		t.Fatalf("refused two equal series: %+v", got)
+	}
+}

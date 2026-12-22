@@ -128,3 +128,31 @@ func TestDecodeMeasurementRefuses(t *testing.T) {
 		t.Error("accepted a large measurement")
 	}
 }
+
+func TestDeviceSeriesCountOnlyWhatWasMeasured(t *testing.T) {
+	start := time.Unix(1_000_000, 0)
+	measure := func(minute int, errorMS float64, checks ...model.MeasuredCheck) model.HubMeasurement {
+		return model.HubMeasurement{Clock: &model.ClockEstimate{ErrorMS: errorMS}, Measurement: model.Measurement{MeasuredAt: start.Add(time.Duration(minute) * time.Minute), Checks: checks}}
+	}
+	dns := func(outcome model.DNSOutcome) model.MeasuredCheck {
+		return model.MeasuredCheck{Check: model.TargetCheckDNS, Status: model.CheckPass, DNS: []model.MeasuredDNS{{Type: model.DNSTypeA, Outcome: outcome, Source: model.ResolverSystem, DurationMS: 2000}}}
+	}
+	tcp := func(status model.CheckStatus, reason string) model.MeasuredCheck {
+		return model.MeasuredCheck{Check: "tcp:443", Status: status, Reason: reason}
+	}
+	_, series := summarizeDevice(model.Node{}, []model.HubMeasurement{
+		measure(0, 5, dns(model.DNSAnswered), tcp(model.CheckFail, model.ReasonTimeout)),
+		measure(1, 900, dns(model.DNSTimeout), tcp(model.CheckFail, model.ReasonNotResolved)),
+		measure(2, 5, dns(model.DNSTimeout), tcp(model.CheckFail, model.ReasonNoFamily)),
+	})
+	names := series["dns:A"]
+	if len(names.Points) != 3 || names.Points[0].RTTMS == nil || names.Points[1].RTTMS != nil {
+		t.Fatalf("a timeout has no duration, only a loss: %+v", names.Points)
+	}
+	if *names.ClockError != 900*time.Millisecond {
+		t.Fatalf("the clock error is %v, not the largest one", *names.ClockError)
+	}
+	if points := series["tcp:443"].Points; len(points) != 1 || points[0].RTTMS != nil {
+		t.Fatalf("a name that did not resolve is no lost connection: %+v", points)
+	}
+}

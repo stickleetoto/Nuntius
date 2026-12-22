@@ -47,6 +47,12 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/hub/" ./cmd/nuntius
           bash scripts/hub-scenario.sh "$RUNNER_TEMP/hub/nuntius$(go env GOEXE)"
+      - name: ICMP measurements for ADR 0003
+        if: runner.os == 'macOS'
+        run: |
+          for target in 127.0.0.1 ::1; do
+            NUNTIUS_ICMP_TARGET=$target go test ./internal/platform -run 'TestICMPEvaluation|TestUnprivilegedICMPSocket' -count=1 -v
+          done
 
   static:
     runs-on: ubuntu-latest

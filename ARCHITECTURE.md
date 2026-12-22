@@ -1,4 +1,4 @@
-# Nuntius Architecture — v0.5
+# Nuntius Architecture — v0.6
 
 ## Principle
 
@@ -23,6 +23,10 @@ Platform -> Ports -> Core Services <- Storage
 - `DoctorService`: interface/route/DNS/TCP/TLS/HTTP diagnosis
 - `WatchService`: polling-based state change observation
 - `PathService`: ICMP quality and hop-path diagnostics
+- `NodeService`: device registry, names and groups
+- `ObservationService`: privacy-limited summary of the current state
+- `ImportService`: validated import of observation files
+- `ComparisonService`: offline comparison of two devices
 
 ## Ports
 
@@ -30,6 +34,8 @@ Platform -> Ports -> Core Services <- Storage
 
 - `EnvironmentProbe` collects optional platform details independently of snapshots.
 - `HistoryStorage` records and reads watch batches.
+- `NodeStorage`, `ObservationStorage` and `ComparisonStorage` keep device data.
+- `LinkInspector` classifies interfaces and finds the outgoing link without sending traffic.
 - `Collector`
 - `SnapshotStorage`
 - `PathProbe`
@@ -96,6 +102,25 @@ They intentionally remain separate so a normal `doctor` run does not become slow
 Watch continues to reuse normalized snapshot-diff semantics. Polling keeps behavior portable; active connections remain opt-in because of churn.
 
 A watch with `RecordHistory` persists filtered nonempty batches after optional snapshot creation and before emission. Each batch is published by renaming a temporary file. Retention only prunes matching batch filenames. Collection failures suppress affected watch categories on both sides of a comparison to avoid spurious removal and recovery events.
+
+## Devices and observations
+
+```text
+Collector (no sockets) + LinkInspector
+        |
+        v
+BuildObservation: explicit field list ---> file ---> DecodeObservation: validation
+        |                                                   |
+        v                                                   v
+   this device's store  <------- nodestore -------  imported devices
+                                    |
+                                    v
+                            ComparisonService
+```
+
+`BuildObservation` copies named fields instead of removing private ones, so a new collector field cannot leak into exports. Collector failures become reason codes because error text can contain paths and addresses. See [ADR 0001](docs/adr/0001-file-first-device-exchange.md).
+
+`atomicfile` flushes and renames every state file. `filelock` holds an operating system lock during each read-modify-write cycle in `nodestore`.
 
 ## Environment and privacy
 

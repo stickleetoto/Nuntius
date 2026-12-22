@@ -1,12 +1,12 @@
 # Nuntius CLI
 
-**Cross-platform network inspection, snapshot/diff, live watch, layered diagnosis, path quality, and local MCP access.**
+**Cross-platform network inspection, snapshot/diff, live watch, layered diagnosis, path quality, offline device comparison, and local MCP access.**
 
 Nuntius is a read-oriented network diagnostic utility for Windows, Linux, and macOS. The CLI and MCP server share the same core services and structured models.
 
 [Roadmap · v0.6–v2.0 버전별 기획](ROADMAP.md#release-plan)
 
-## v0.5 commands
+## Commands
 
 ```text
 nuntius env [--show-wifi] [--json]
@@ -25,6 +25,7 @@ nuntius trace <host> [--max-hops 20] [--probe-timeout 2s] [--json]
 nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
 nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
 nuntius history [--limit 10] [--json]
+nuntius node add|rename|group|list|observe|export|import|compare|comparisons
 nuntius mcp
 nuntius version
 ```
@@ -68,6 +69,32 @@ nuntius history --json
 Recording is off by default. A running watch records one batch per poll with matching changes. It keeps the latest 100 batches in `Nuntius/history` (or `$NUNTIUS_HOME/history`). History reads default to 10 batches, newest first, and accept limits from 1 to 100. CLI JSON returns an array. No background service is installed.
 
 History can include IP addresses, MAC addresses, DNS settings and process names. Connections require `--connections` or `--all`. The separate `--auto-snapshot` option saves the **full** network state on matching changes. Its files are outside history retention. Stop recording and remove the dedicated history directory to clear local history.
+
+## Compare devices offline
+
+Give each device a name, export one observation file per device, and compare them on any machine. Files can travel on a USB stick. Nuntius opens no port and sends nothing.
+
+```bash
+# on each device
+nuntius node add "living room pi" --group home
+nuntius node export --out pi.json
+
+# on the machine where you compare
+nuntius node import ./observations --json
+nuntius node rename device-52c18ec4 pi
+nuntius node add desktop
+nuntius node observe
+nuntius node compare desktop pi --save
+```
+
+- `node add` creates a random permanent ID. Renaming the device or its host does not change it.
+- A normal export contains link kinds, MTU, link state, whether a default route exists, and how many DNS servers are set. It contains no IP or MAC address, host name, interface name, Wi-Fi name or process name.
+- `node export --detail` lists the extra fields and the file path, then waits for you to type `yes`. Any other answer writes nothing. Scripts can confirm with `--yes`.
+- `node import` accepts files and directories, checks every field, and stores the same observation once. A new device gets a name derived from its ID.
+- `node compare` uses the most recent pair taken within 10 minutes of each other (`--max-skew`). Without such a pair it compares the closest two and says so. A value that could not be collected is `unknown`, never a difference.
+- An existing export file is kept unless you pass `--force`.
+
+The file format is described in [docs/protocol/observation-v1.md](docs/protocol/observation-v1.md). If you clone a disk or SD card, delete `node/identity.json` in the clone's Nuntius directory before registering it.
 
 ## Path examples
 
@@ -157,9 +184,12 @@ nuntius_ping
 nuntius_trace
 nuntius_path
 nuntius_watch_once
+nuntius_nodes
+nuntius_node_observation
+nuntius_node_comparisons
 ```
 
-`nuntius_env` takes no arguments and always omits SSID/BSSID. `nuntius_history` accepts an optional integer `limit` and returns a `batches` array. Both tools are read-only. Only give trusted clients access to network data.
+`nuntius_env` takes no arguments and always omits SSID/BSSID. `nuntius_history` accepts an optional integer `limit` and returns a `batches` array. Both tools are read-only. The three node tools read registered devices, their newest observation and saved comparisons. They accept a registered name or ID only, and leave out addresses and host names even if an imported file contains them. Only give trusted clients access to network data.
 
 Example generic MCP config:
 
@@ -180,7 +210,7 @@ MCP remains local stdio and read-oriented. Snapshot creation only writes Nuntius
 
 By default Nuntius uses the operating-system user config directory and creates `Nuntius/snapshots`. Set `NUNTIUS_HOME` to override it.
 
-Snapshot schema is still version 1, so earlier v0.1-v0.4 snapshot files stay readable.
+Snapshot schema is still version 1, so earlier v0.1-v0.5 snapshot files stay readable. Device data lives in `Nuntius/node` and exports without `--out` in `Nuntius/exports`. Each device keeps its newest 1,000 observations.
 
 ## Platform state collection
 

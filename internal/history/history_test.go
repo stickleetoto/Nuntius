@@ -69,15 +69,17 @@ func TestValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*model.Measurement){
-		"count":  func(m *model.Measurement) { m.Attempts = 4 },
-		"nan":    func(m *model.Measurement) { m.Values = []float64{1, math.NaN()} },
-		"minus":  func(m *model.Measurement) { m.Values = []float64{1, -1} },
-		"unit":   func(m *model.Measurement) { m.Unit = "furlong" },
-		"family": func(m *model.Measurement) { m.Family = "ipx" },
-		"target": func(m *model.Measurement) { m.Target = " " },
-		"code":   func(m *model.Measurement) { m.Failures = map[string]int{"Time out!": 1} },
-		"node":   func(m *model.Measurement) { m.NodeID = "../x" },
-		"time":   func(m *model.Measurement) { m.At = time.Time{} },
+		"count":   func(m *model.Measurement) { m.Attempts = 4 },
+		"nan":     func(m *model.Measurement) { m.Values = []float64{1, math.NaN()} },
+		"minus":   func(m *model.Measurement) { m.Values = []float64{1, -1} },
+		"unit":    func(m *model.Measurement) { m.Unit = "furlong" },
+		"family":  func(m *model.Measurement) { m.Family = "ipx" },
+		"target":  func(m *model.Measurement) { m.Target = " " },
+		"formula": func(m *model.Measurement) { m.Target = "=1+1" },
+		"escape":  func(m *model.Measurement) { m.Target = "web\x1b[31m" },
+		"code":    func(m *model.Measurement) { m.Failures = map[string]int{"Time out!": 1} },
+		"node":    func(m *model.Measurement) { m.NodeID = "../x" },
+		"time":    func(m *model.Measurement) { m.At = time.Time{} },
 	} {
 		m := valid
 		change(&m)

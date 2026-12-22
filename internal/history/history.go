@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
+	"unicode"
 
 	"nuntius/internal/core/model"
 	"nuntius/internal/storage/daylog"
@@ -157,8 +157,8 @@ func Validate(m model.Measurement) error {
 		return errors.New("measurement ID is invalid")
 	case !nodePattern.MatchString(m.NodeID):
 		problem = "device ID is invalid"
-	case strings.TrimSpace(m.Target) == "" || len([]rune(m.Target)) > maxNameRunes:
-		problem = "target is missing or too long"
+	case !validTarget(m.Target):
+		problem = "target name is invalid"
 	case m.Family != "" && m.Family != "ipv4" && m.Family != "ipv6":
 		problem = "address family is unknown"
 	case !namePattern.MatchString(m.Metric):
@@ -185,6 +185,16 @@ func Validate(m model.Measurement) error {
 		return fmt.Errorf("%s: %s", m.ID, problem)
 	}
 	return nil
+}
+
+// validTarget requires a letter or digit first. Spreadsheets run cells of an
+// exported file as formulas when they start with other characters.
+func validTarget(name string) bool {
+	runes := []rune(name)
+	if len(runes) == 0 || len(runes) > maxNameRunes || !unicode.IsLetter(runes[0]) && !unicode.IsDigit(runes[0]) {
+		return false
+	}
+	return !slices.ContainsFunc(runes, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 // Filter selects measurements. Empty fields match everything.

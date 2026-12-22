@@ -23,9 +23,15 @@ type PathService struct {
 	Resolver port.Resolver
 	// Family restricts the address choice. Empty accepts the first address.
 	Family model.AddressFamily
+	Budget Budget
 }
 
 func (s PathService) Ping(ctx context.Context, target string, count int, timeout time.Duration) (model.PingResult, error) {
+	ctx, leave, err := s.Budget.enter(ctx)
+	if err != nil {
+		return model.PingResult{Target: target}, err
+	}
+	defer leave()
 	started := time.Now()
 	address, err := ResolveAddress(ctx, s.Resolver, target, s.Family)
 	if err != nil {
@@ -55,6 +61,11 @@ func (s PathService) ping(ctx context.Context, started time.Time, target string,
 }
 
 func (s PathService) Trace(ctx context.Context, target string, maxHops int, timeout time.Duration) (model.TraceResult, error) {
+	ctx, leave, err := s.Budget.enter(ctx)
+	if err != nil {
+		return model.TraceResult{Target: target}, err
+	}
+	defer leave()
 	started := time.Now()
 	address, err := ResolveAddress(ctx, s.Resolver, target, s.Family)
 	if err != nil {
@@ -97,6 +108,11 @@ func (s PathService) Inspect(ctx context.Context, target string, count, maxHops 
 	if err := ctx.Err(); err != nil {
 		return finish(err)
 	}
+	ctx, leave, err := s.Budget.enter(ctx)
+	if err != nil {
+		return finish(err)
+	}
+	defer leave()
 	address, err := ResolveAddress(ctx, s.Resolver, target, s.Family)
 	if err != nil {
 		return finish(err)

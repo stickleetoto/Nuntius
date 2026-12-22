@@ -73,7 +73,7 @@ func New(out, errOut io.Writer) (*App, error) {
 		doctor:      service.DoctorService{Collector: collector, Timeout: 4 * time.Second},
 		watch:       service.WatchService{Collector: collector, Storage: store, History: store},
 		environment: service.EnvironmentService{Probe: platform.EnvironmentProbe{}},
-		path:        service.PathService{Probe: pathProbe},
+		path:        service.PathService{Probe: pathProbe, Budget: service.Budget{Slots: checkStore}},
 	}, nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"nuntius/internal/core/model"
 	"nuntius/internal/core/port"
 	"nuntius/internal/core/service"
+	"nuntius/internal/storage/filelock"
 	"nuntius/internal/storage/records"
 )
 
@@ -80,4 +81,23 @@ func (c *Checks) RemoveTrace(ctx context.Context, id string) error {
 		}
 	}
 	return fmt.Errorf("saved trace %q: %w", id, port.ErrNotFound)
+}
+
+// MaxConcurrentChecks is shared by every Nuntius process of this installation.
+const MaxConcurrentChecks = 4
+
+func (c *Checks) AcquireSlot(ctx context.Context) (func(), error) {
+	var paths []string
+	for i := range MaxConcurrentChecks {
+		paths = append(paths, filepath.Join(c.files.dir, fmt.Sprintf("slot-%d.lock", i+1)))
+	}
+	release, err := filelock.AcquireAny(ctx, paths...)
+	switch {
+	case err == nil:
+		return release, nil
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("%d checks are already running on this device: %w", MaxConcurrentChecks, ctx.Err())
+	default:
+		return nil, fmt.Errorf("cannot reserve a check slot, set NUNTIUS_HOME to a writable directory: %w", err)
+	}
 }

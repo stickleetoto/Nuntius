@@ -1,9 +1,11 @@
 package nodestore
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -73,4 +75,27 @@ func TestConcurrentTraceNamesStayUnique(t *testing.T) {
 	if got, err := NewChecks(root).Traces(ctx, 0); err != nil || saved != 1 || len(got) != 1 {
 		t.Fatalf("%d saved, %d stored, %v", saved, len(got), err)
 	}
+}
+
+func TestCheckSlotsAreShared(t *testing.T) {
+	root := t.TempDir()
+	var release func()
+	for range MaxConcurrentChecks {
+		var err error
+		if release, err = NewChecks(root).AcquireSlot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+	}
+	short, cancel := context.WithTimeout(ctx, 60*time.Millisecond)
+	defer cancel()
+	if _, err := NewChecks(root).AcquireSlot(short); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "already running") {
+		t.Fatal(err)
+	}
+	release()
+	again, err := NewChecks(root).AcquireSlot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again()
 }

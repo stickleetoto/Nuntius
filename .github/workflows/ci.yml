@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: ["dev/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, Go ${{ matrix.go }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest, macos-15-intel]
+        go: ["1.23.x", "1.27.x"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - run: go version && go env GOOS GOARCH
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+      - run: go test -race -count=1 ./...
+      - name: CLI and MCP smoke test
+        run: bash scripts/smoke.sh
+      - name: Hub crash and recovery scenario
+        run: |
+          go build -o "$RUNNER_TEMP/hub/" ./cmd/nuntius
+          bash scripts/hub-scenario.sh "$RUNNER_TEMP/hub/nuntius$(go env GOEXE)"
+      - name: ICMP measurements for ADR 0003
+        if: runner.os == 'macOS'
+        run: |
+          for target in 127.0.0.1 ::1; do
+            NUNTIUS_ICMP_TARGET=$target go test ./internal/platform -run 'TestICMPEvaluation|TestUnprivilegedICMPSocket' -count=1 -v
+          done
+
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.23.x"
+          cache: false
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+      - name: Standard library only
+        run: test ! -e go.sum
+      - name: Cross-build eight targets
+        run: |
+          for target in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 linux/386 linux/arm; do
+            export GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 GOARM=7
+            go vet ./...
+            go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/$GOOS-$GOARCH" ./cmd/nuntius
+          done
+          ls -l "$RUNNER_TEMP" | grep -- -amd64 && ls -l "$RUNNER_TEMP" | grep -- -arm64

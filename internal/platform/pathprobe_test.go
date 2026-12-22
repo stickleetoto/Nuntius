@@ -1,9 +1,15 @@
 package platform
 
 import (
+	"math"
+	"net/netip"
 	"testing"
-	"time"
 )
+
+func parseAddress(text string) netip.Addr {
+	address, _ := netip.ParseAddr(text)
+	return address
+}
 
 func TestParseRTT(t *testing.T) {
 	cases := []struct {
@@ -15,24 +21,83 @@ func TestParseRTT(t *testing.T) {
 		{"Reply from 127.0.0.1: time<1ms", 0.5},
 	}
 	for _, tc := range cases {
-		got := parseRTT(tc.text, 99*time.Millisecond)
-		if got != tc.want {
-			t.Fatalf("parseRTT(%q)=%v want %v", tc.text, got, tc.want)
+		got, ok := echoRTT(tc.text)
+		if !ok || *got.RTTMS != tc.want {
+			t.Fatalf("echoRTT(%q)=%v want %v", tc.text, got, tc.want)
 		}
 	}
 }
 
 func TestParseTraceOutput(t *testing.T) {
-	out := `traceroute to 8.8.8.8 (8.8.8.8), 20 hops max
- 1  192.168.0.1  1.23 ms
- 2  *
- 3  8.8.8.8  12.50 ms
-`
-	got := parseTraceOutput(out, "8.8.8.8", "traceroute", 20)
-	if len(got.Hops) != 3 {
-		t.Fatalf("expected 3 hops, got %#v", got.Hops)
+	cases := []struct {
+		name         string
+		output       string
+		targetIP     string
+		wantRTT      float64
+		wantAddress  string
+		wantTimedOut bool
+		wantReached  bool
+	}{
+		{
+			name:        "all sub-millisecond",
+			output:      "1  <1 ms  <1ms  < 1 ms  192.168.0.1\n",
+			targetIP:    "192.168.0.1",
+			wantRTT:     0.5,
+			wantAddress: "192.168.0.1",
+			wantReached: true,
+		},
+		{
+			name:        "mixed",
+			output:      "1  <1 ms  2 ms  2,5 ms  192.168.0.1\n",
+			wantRTT:     (0.5 + 2 + 2.5) / 3,
+			wantAddress: "192.168.0.1",
+		},
+		{
+			name:        "localized decimal comma",
+			output:      "1  192.168.0.1  1,25 ms  2,75 ms\n",
+			wantRTT:     2,
+			wantAddress: "192.168.0.1",
+		},
+		{
+			name:        "ordinary",
+			output:      "1  8.8.8.8  12.50 ms\n",
+			targetIP:    "8.8.8.8",
+			wantRTT:     12.50,
+			wantAddress: "8.8.8.8",
+			wantReached: true,
+		},
+		{
+			name:         "timeout",
+			output:       "1  *  *  *\n",
+			targetIP:     "8.8.8.8",
+			wantTimedOut: true,
+		},
 	}
-	if got.Hops[0].Address != "192.168.0.1" || got.Hops[1].TimedOut != true || !got.Reached {
-		t.Fatalf("unexpected trace parse: %#v", got)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseTrace(tc.output, parseAddress(tc.targetIP), 20)
+			if len(got.Hops) != 1 {
+				t.Fatalf("expected 1 hop, got %#v", got.Hops)
+			}
+
+			hop := got.Hops[0]
+			var rtt float64
+			if hop.RTTMS != nil {
+				rtt = *hop.RTTMS
+			}
+			if math.Abs(rtt-tc.wantRTT) > 1e-9 {
+				t.Fatalf("RTTMS=%v want %v", rtt, tc.wantRTT)
+			}
+			if hop.Address != tc.wantAddress {
+				t.Fatalf("Address=%q want %q", hop.Address, tc.wantAddress)
+			}
+			if hop.TimedOut != tc.wantTimedOut {
+				t.Fatalf("TimedOut=%v want %v", hop.TimedOut, tc.wantTimedOut)
+			}
+			if got.Reached != tc.wantReached {
+				t.Fatalf("Reached=%v want %v", got.Reached, tc.wantReached)
+			}
+		})
 	}
 }

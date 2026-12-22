@@ -2,6 +2,7 @@ package jsonstore
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,5 +38,16 @@ func TestStoreRejectsUnsafeName(t *testing.T) {
 	err := store.Save(context.Background(), model.Snapshot{Name: "../escape"})
 	if err == nil {
 		t.Fatal("expected unsafe name to be rejected")
+	}
+}
+
+// v0.5 could save names of this length.
+func TestStoreAcceptsLongName(t *testing.T) {
+	store, name := New(t.TempDir()), strings.Repeat("n", 240)
+	if err := store.Save(context.Background(), model.Snapshot{Name: name}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Load(context.Background(), name); err != nil {
+		t.Fatal(err)
 	}
 }

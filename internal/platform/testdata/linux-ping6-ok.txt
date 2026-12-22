@@ -1,0 +1,6 @@
+PING 2001:db8:2::9 (2001:db8:2::9) 56 data bytes
+64 bytes from 2001:db8:2::9: icmp_seq=1 ttl=63 time=0.057 ms
+
+--- 2001:db8:2::9 ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms
+rtt min/avg/max/mdev = 0.057/0.057/0.057/0.000 ms

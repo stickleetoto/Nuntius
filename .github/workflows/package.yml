@@ -1,0 +1,339 @@
+name: Package
+
+# Builds, installs and removes every package format on disposable machines.
+# It publishes nothing and needs no secrets.
+on:
+  push:
+    branches: ["dev/**", "work/**"]
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "packaging/**"
+      - "scripts/package/**"
+      - "README.md"
+      - "CHANGELOG.md"
+      - ".github/workflows/package.yml"
+  pull_request:
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "packaging/**"
+      - "scripts/package/**"
+      - "README.md"
+      - "CHANGELOG.md"
+      - ".github/workflows/package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+  # The release tool refuses any other version.
+  RELEASE_GO: "1.27.5"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  reproducible:
+    name: reproducible (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    outputs:
+      ubuntu: ${{ steps.build.outputs.ubuntu-latest }}
+      windows: ${{ steps.build.outputs.windows-latest }}
+      macos: ${{ steps.build.outputs.macos-latest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.RELEASE_GO }}
+          cache: false
+      - name: Build twice in different directories
+        id: build
+        run: |
+          go run ./tools/release build -out "$RUNNER_TEMP/first"
+          git clone -q . "$RUNNER_TEMP/another place"
+          (cd "$RUNNER_TEMP/another place" && GOCACHE="$RUNNER_TEMP/empty-cache" go run ./tools/release build -out "$RUNNER_TEMP/second")
+          cat "$RUNNER_TEMP/first/SHA256SUMS"
+          diff -r "$RUNNER_TEMP/first" "$RUNNER_TEMP/second"
+          echo "${{ matrix.os }}=$(git hash-object --no-filters "$RUNNER_TEMP/first/SHA256SUMS")" >> "$GITHUB_OUTPUT"
+
+  same-on-all-systems:
+    needs: reproducible
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      UBUNTU: ${{ needs.reproducible.outputs.ubuntu }}
+      WINDOWS: ${{ needs.reproducible.outputs.windows }}
+      MACOS: ${{ needs.reproducible.outputs.macos }}
+    steps:
+      - name: Compare the checksum lists of the three systems
+        run: |
+          echo "ubuntu $UBUNTU, windows $WINDOWS, macos $MACOS"
+          test -n "$UBUNTU" && test "$UBUNTU" = "$WINDOWS" && test "$UBUNTU" = "$MACOS"
+
+  sign-and-update:
+    name: sign and update (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.RELEASE_GO }}
+          cache: false
+      - run: go run ./tools/release build -out "$RUNNER_TEMP/dist" -targets "$(go env GOOS)/$(go env GOARCH)"
+      - name: Sign with a throwaway key and reject every change
+        run: bash scripts/package/signing.sh "$RUNNER_TEMP/dist"
+      - name: Update the real program and return
+        run: bash scripts/package/update.sh "$RUNNER_TEMP/dist"
+
+  deb:
+    name: deb (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.RELEASE_GO }}
+          cache: false
+      - name: Build
+        run: |
+          go run ./tools/release build -out dist -targets "linux/$ARCH"
+          go run ./tools/release deb -dist dist -arch "$ARCH"
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+          echo "SUM=$(jq -r '.binaries[0].sha256' dist/provenance.json)" >> "$GITHUB_ENV"
+          echo "DEB=$(basename dist/*.deb)" >> "$GITHUB_ENV"
+      - name: Install and remove on Debian 12
+        run: docker run --rm -v "$PWD:/src:ro" debian:12 sh /src/scripts/package/install.sh "/src/dist/$DEB" "$SUM"
+      - name: Install and remove on Debian 13
+        if: always()
+        run: docker run --rm -v "$PWD:/src:ro" debian:13 sh /src/scripts/package/install.sh "/src/dist/$DEB" "$SUM"
+      - name: Install with a running systemd
+        if: always()
+        run: bash scripts/package/systemd.sh "dist/$DEB"
+      - name: Upgrade from an older version
+        run: |
+          bash scripts/package/older.sh dist-old "linux/$ARCH"
+          go run ./tools/release deb -dist dist-old -arch "$ARCH"
+          sudo bash scripts/package/upgrade.sh dist-old/*.deb "dist/$DEB"
+
+  rpm:
+    name: rpm (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.RELEASE_GO }}
+          cache: false
+      - name: Build twice in a Fedora container
+        run: |
+          go run ./tools/release build -out dist -targets "linux/$ARCH"
+          cp -r dist dist2
+          CGO_ENABLED=0 go build -o release-tool ./tools/release
+          bash scripts/package/older.sh dist-old "linux/$ARCH"
+          docker run --rm -v "$PWD:/src" -w /src -e ARCH fedora:latest sh -euxc '
+            dnf -y -q install rpm-build
+            ./release-tool rpm -dist dist -arch "$ARCH"
+            ./release-tool rpm -dist dist2 -arch "$ARCH"
+            ./release-tool rpm -dist dist-old -arch "$ARCH"
+            rpm -qpi dist/*.rpm
+            rpm -qp --list --scripts --requires dist/*.rpm'
+          # The exit code of a command before "&&" would be ignored.
+          diff -r dist dist2
+          echo "both packages are the same"
+          echo "SUM=$(jq -r '.binaries[0].sha256' dist/provenance.json)" >> "$GITHUB_ENV"
+          echo "RPM=$(basename dist/*.rpm)" >> "$GITHUB_ENV"
+      - name: Install and remove on Fedora
+        run: docker run --rm -v "$PWD:/src:ro" fedora:latest sh /src/scripts/package/install.sh "/src/dist/$RPM" "$SUM"
+      - name: Upgrade from an older version with a running systemd
+        if: always()
+        run: bash scripts/package/upgrade-rpm.sh dist-old/*.rpm "dist/$RPM"
+
+  homebrew:
+    name: homebrew (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.RELEASE_GO }}
+          cache: false
+      - name: Install from a tap on this machine
+        run: |
+          uname -m && brew --version
+          go run ./tools/release build -out dist -targets darwin/amd64,darwin/arm64
+          brew tap-new --no-git local/nuntius
+          go run ./tools/release formula -dist dist -base-url "file://$PWD/dist" -out "$(brew --repository local/nuntius)/Formula"
+          # Older Homebrew versions have no such command.
+          brew trust local/nuntius 2> /dev/null || true
+          brew install local/nuntius/nuntius
+          brew test local/nuntius/nuntius
+      - name: Use and remove
+        run: |
+          export NUNTIUS_HOME="$RUNNER_TEMP/home"
+          bin="$(brew --prefix)/bin/nuntius"
+          "$bin" version --json | tee version.json
+          test "$("$bin" version)" = "$(jq -r .version dist/provenance.json)"
+          arch=$(jq -r '.platform | split("/")[1]' version.json)
+          test "$(shasum -a 256 < "$bin" | cut -c1-64)" = "$(jq -r --arg a "$arch" '.binaries[] | select(.arch == $a).sha256' dist/provenance.json)"
+          if pgrep -x nuntius; then echo "a process started"; exit 1; fi
+          "$bin" snapshot before
+          brew uninstall nuntius
+          test ! -e "$bin" && test -f "$NUNTIUS_HOME/snapshots/before.json"
+
+  winget:
+    name: winget (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.RELEASE_GO }}
+          cache: false
+      - name: Build
+        run: |
+          go run ./tools/release build -out dist -targets windows/amd64,windows/arm64
+          go run ./tools/release winget -dist dist -out manifests -base-url http://localhost:8000
+          cat manifests/*
+      - name: Validate, install and remove
+        shell: pwsh
+        run: ./scripts/package/winget.ps1 -Dist dist -Manifests manifests
+
+  services:
+    name: services (${{ matrix.os }}, ${{ matrix.scope }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, scope: user }
+          - { os: ubuntu-latest, scope: system }
+          - { os: ubuntu-24.04-arm, scope: system }
+          - { os: macos-latest, scope: user }
+          - { os: macos-15-intel, scope: user }
+          - { os: windows-latest, scope: system }
+    env:
+      NUNTIUS_SERVICE_TEST: ${{ matrix.scope }}
+      SCOPE: ${{ matrix.scope }}
+      # root does not own the checkout, and git then refuses to read it.
+      GOFLAGS: -buildvcs=false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.RELEASE_GO }}
+          cache: false
+      - name: Prepare Linux
+        if: runner.os == 'Linux'
+        run: |
+          systemctl --version | head -n 1
+          if [ "$SCOPE" = system ]; then
+            sudo useradd --system --user-group --home-dir /var/lib/nuntius --shell /usr/sbin/nologin nuntius
+            # Some versions of sudo ignore -E, so every variable is named here.
+            echo "RUN=sudo env PATH=$PATH NUNTIUS_SERVICE_TEST=$SCOPE GOFLAGS=$GOFLAGS GOTOOLCHAIN=$GOTOOLCHAIN" >> "$GITHUB_ENV"
+            # A system service refuses a program that others can replace, and
+            # the image may open these folders to everybody.
+            ls -ld / /usr /usr/local /usr/local/bin /usr/local/lib
+            sudo chmod go-w / /usr /usr/local /usr/local/bin /usr/local/lib
+          else
+            sudo loginctl enable-linger "$USER"
+            echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+          fi
+      - name: Install, start, stop, refuse, crash and remove a real service
+        run: $RUN bash scripts/package/real-test.sh TestRealServiceCycle ./internal/osservice
+      - name: Failed update of a real service returns to the old version
+        if: always()
+        run: $RUN bash scripts/package/real-test.sh TestRealServiceUpdate ./internal/update
+      - name: Register the real program
+        if: always()
+        run: |
+          options=
+          case "$RUNNER_OS-$SCOPE" in
+            Linux-system) bin=/usr/local/bin/nuntius options=--system ;;
+            Windows-*) mkdir -p "/c/Program Files/Nuntius"; bin="/c/Program Files/Nuntius/nuntius.exe" ;;
+            *) bin=$RUNNER_TEMP/nuntius ;;
+          esac
+          go build -o "$RUNNER_TEMP/built" ./cmd/nuntius
+          $RUN cp "$RUNNER_TEMP/built" "$bin"
+          echo "PROGRAM=$bin" >> "$GITHUB_ENV"
+          $RUN bash scripts/package/service-cli.sh "$bin" $options
+      - name: Rights of the state directory
+        if: always() && runner.os == 'Windows'
+        run: bash scripts/package/real-test.sh TestProtectHomeRemovesForeignRights ./internal/osservice
+      - name: Real hub and agent as services
+        if: always()
+        run: bash scripts/package/service-scenario.sh "$PROGRAM" "$SCOPE"
+      - name: Service logs
+        if: failure() && runner.os == 'Linux'
+        run: |
+          sudo journalctl --no-pager -n 100 -u 'nuntius-*' || true
+          journalctl --user --no-pager -n 100 -u 'nuntius-*' || true
+      - name: Windows service events
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} -MaxEvents 30 | Format-List TimeCreated, Id, Message

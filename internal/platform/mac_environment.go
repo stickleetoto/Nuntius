@@ -61,6 +61,31 @@ func wifiDevices(ports string) map[string]bool {
 	return devices
 }
 
+// hardwarePortKinds reads networksetup output. Port names stay in English on
+// localized systems except for user-renamed services, which are not listed here.
+func hardwarePortKinds(ports string) map[string]model.LinkKind {
+	kinds := map[string]model.LinkKind{}
+	var kind model.LinkKind
+	for _, line := range strings.Split(ports, "\n") {
+		if name, ok := strings.CutPrefix(line, "Hardware Port: "); ok {
+			switch {
+			case name == "Wi-Fi" || name == "AirPort":
+				kind = model.LinkWiFi
+			case strings.Contains(name, "Bridge"):
+				kind = model.LinkVirtual
+			case strings.Contains(name, "Ethernet") || strings.Contains(name, "LAN"):
+				kind = model.LinkEthernet
+			default:
+				kind = model.LinkOther
+			}
+		}
+		if device, ok := strings.CutPrefix(line, "Device: "); ok && kind != "" {
+			kinds[device] = kind
+		}
+	}
+	return kinds
+}
+
 var mediaRate = regexp.MustCompile(`(?mi)^\s*media:.*?\b([0-9]+(?:\.[0-9]+)?)(g?)base`)
 
 func macMediaSpeed(out string) float64 {

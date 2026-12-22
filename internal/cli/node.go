@@ -305,7 +305,7 @@ func (a *App) nodeImport(ctx context.Context, args []string, jsonMode bool) erro
 			}
 		}
 		for _, f := range failed {
-			fmt.Fprintf(a.err, "%s: %s\n", f.File, f.Error)
+			fmt.Fprintf(a.err, "%s: %s\n", escapeControl(f.File, ""), escapeControl(f.Error, ""))
 		}
 	}
 	if remaining > 0 {
@@ -438,7 +438,7 @@ func (a *App) reportDamaged(err error) error {
 		return err
 	}
 	for _, entry := range damaged.Entries {
-		fmt.Fprintf(a.err, "Warning: skipped damaged file %s\n", entry.Path)
+		fmt.Fprintf(a.err, "Warning: skipped damaged file %s\n", escapeControl(entry.Path, ""))
 	}
 	if err == error(damaged) {
 		return nil

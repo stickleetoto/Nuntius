@@ -319,7 +319,7 @@ MCP remains local stdio and read-oriented. Snapshot creation only writes Nuntius
 
 By default Nuntius uses the operating-system user config directory and creates `Nuntius/snapshots`. Set `NUNTIUS_HOME` to override it.
 
-Snapshot schema is still version 1, so earlier v0.1-v0.5 snapshot files stay readable. Device data lives in `Nuntius/node` and exports without `--out` in `Nuntius/exports`. Each device keeps its newest 1,000 observations. Targets, approved resolvers and saved traces live in `Nuntius/checks`, which must be writable for ping, trace and check runs.
+Snapshot schema is still version 1, so earlier v0.1-v0.5 snapshot files stay readable. Device data lives in `Nuntius/node` and exports without `--out` in `Nuntius/exports`. Each device keeps its newest 1,000 observations. Targets, approved resolvers and saved traces live in `Nuntius/checks`. If it cannot be written, measurements still run, with a warning and without the limit of four at a time.
 
 ## Platform state collection
 

@@ -221,7 +221,7 @@ func (a *App) Run(parent context.Context, args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: nuntius mcp")
 		}
-		server := nuntiusmcp.New(nuntiusmcp.Dependencies{Info: a.info, Snapshot: a.snap, Diff: a.diff, Doctor: a.doctor, Watch: a.watch, Path: a.path, Timeout: parsed.timeout})
+		server := nuntiusmcp.New(nuntiusmcp.Dependencies{Environment: a.environment, Info: a.info, Snapshot: a.snap, Diff: a.diff, Doctor: a.doctor, Watch: a.watch, Path: a.path, Timeout: parsed.timeout})
 		return server.RunStdio(parent)
 	default:
 		return fmt.Errorf("unknown command %q (try: nuntius help)", args[0])

@@ -24,13 +24,14 @@ var supportedProtocolVersions = map[string]struct{}{
 }
 
 type Dependencies struct {
-	Info     service.InfoService
-	Snapshot service.SnapshotService
-	Diff     service.DiffService
-	Doctor   service.DoctorService
-	Watch    service.WatchService
-	Path     service.PathService
-	Timeout  time.Duration
+	Environment service.EnvironmentService
+	Info        service.InfoService
+	Snapshot    service.SnapshotService
+	Diff        service.DiffService
+	Doctor      service.DoctorService
+	Watch       service.WatchService
+	Path        service.PathService
+	Timeout     time.Duration
 }
 
 type Server struct{ deps Dependencies }
@@ -157,6 +158,26 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 	var value any
 	var err error
 	switch call.Name {
+	case "nuntius_env":
+		if len(call.Arguments) > 0 {
+			return nil, errors.New("nuntius_env takes no arguments")
+		}
+		value, err = s.deps.Environment.Inspect(ctx, false)
+	case "nuntius_history":
+		for key, v := range call.Arguments {
+			if key != "limit" || v == nil {
+				return nil, errors.New("nuntius_history accepts only an integer limit")
+			}
+		}
+		limit, argErr := optionalIntArg(call.Arguments, "limit", service.DefaultHistoryLimit)
+		if argErr != nil {
+			return nil, argErr
+		}
+		if limit < 1 || limit > service.MaxHistoryLimit {
+			return nil, fmt.Errorf("limit must be between 1 and %d", service.MaxHistoryLimit)
+		}
+		batches, readErr := s.deps.Watch.Recent(ctx, limit)
+		value, err = map[string]any{"batches": batches}, readErr
 	case "nuntius_info":
 		value, err = s.deps.Info.Get(ctx)
 	case "nuntius_dns", "nuntius_routes", "nuntius_ports", "nuntius_connections":
@@ -309,6 +330,10 @@ func toolDefinitions() []map[string]any {
 	empty := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}
 	nameArg := objectSchema(map[string]any{"name": map[string]any{"type": "string", "description": "Snapshot name"}}, []string{"name"})
 	return []map[string]any{
+		{"name": "nuntius_env", "description": "Inspect local links, possible tunnels, proxy variable names and firewall status. Wi-Fi identifiers are omitted.", "inputSchema": empty},
+		{"name": "nuntius_history", "description": "Read the newest locally recorded watch batches. This does not start a watch.", "inputSchema": objectSchema(map[string]any{
+			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": service.MaxHistoryLimit, "default": service.DefaultHistoryLimit},
+		}, nil)},
 		{"name": "nuntius_info", "description": "Inspect the current local network state.", "inputSchema": empty},
 		{"name": "nuntius_dns", "description": "Inspect the currently configured DNS resolvers and search domains.", "inputSchema": empty},
 		{"name": "nuntius_routes", "description": "Inspect the normalized local routing table.", "inputSchema": empty},

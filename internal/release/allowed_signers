@@ -1,0 +1,3 @@
+# Keys that may sign Nuntius releases, in OpenSSH allowed_signers format:
+#   nuntius-release namespaces="nuntius-release" ssh-ed25519 AAAA...
+# There is no release key yet, so no release is signed.

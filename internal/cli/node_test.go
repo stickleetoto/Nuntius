@@ -326,12 +326,72 @@ func TestRetentionIsReported(t *testing.T) {
 	}
 }
 
+func TestForgetDeletesOnlyWhatWasConfirmed(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	ctx := context.Background()
+	d.run(t, "node", "add", "desk")
+	d.run(t, "node", "observe")
+	remote := service.NewID("node")
+	var ids []string
+	for i := range 3 {
+		o := service.BuildObservation(remote, hostState("linux", "arm64", 1500, time.Now().Add(time.Duration(i)*time.Second)), service.LinkFacts{}, model.DetailBasic)
+		if _, err := d.imports.Import(ctx, o, "pi"); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, o.ID)
+	}
+	dir := filepath.Join(d.root, "node", "observations", remote)
+	leftover := filepath.Join(dir, ".nuntius-0123456789abcdef-1.tmp")
+	if err := os.WriteFile(leftover, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stored := func(id string) int {
+		keys, err := d.nodes.Observations.ObservationIndex(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(keys)
+	}
+
+	if err := d.fail(t, "node", "forget", "pi"); !errors.Is(err, errDeclined) || stored(remote) != 3 || !strings.Contains(d.err.String(), "its registration") {
+		t.Fatal(err, d.err)
+	}
+	for _, bad := range []string{service.NewID("obs"), "../../identity.json"} {
+		if err := d.fail(t, "node", "forget", "pi", "--yes", "--observation", bad); !errors.Is(err, port.ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+	d.in = strings.NewReader("yes\n")
+	if out := d.run(t, "node", "forget", "pi", "--observation", ids[2]); stored(remote) != 2 || !strings.Contains(out, "still registered") {
+		t.Fatal(out)
+	}
+	var result model.ForgetResult
+	if err := json.Unmarshal([]byte(d.run(t, "node", "forget", "PI", "--yes", "--json")), &result); err != nil || result != (model.ForgetResult{NodeID: remote, Alias: "pi", Observations: 2, Registration: true}) {
+		t.Fatal(result, err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("observation directory left behind", err)
+	}
+	d.fail(t, "node", "forget", "pi", "--yes")
+
+	// This device keeps its registration and permanent ID.
+	before, _ := d.nodes.Storage.Identity(ctx)
+	if out := d.run(t, "node", "forget", "desk", "--yes"); !strings.Contains(out, `"desk" is still registered`) || !strings.Contains(d.err.String(), "permanent ID stay") {
+		t.Fatal(out, d.err)
+	}
+	if after, err := d.nodes.Storage.Identity(ctx); err != nil || after != before || stored(before.ID) != 0 {
+		t.Fatal(after, err)
+	}
+	d.run(t, "node", "observe")
+}
+
 func TestNodeCommandErrors(t *testing.T) {
 	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
 	for _, args := range [][]string{
 		{}, {"unknown"}, {"add"}, {"add", "a", "b"}, {"add", "a", "--id", "1"}, {"rename", "a"}, {"rename", "none", "b"},
 		{"group", "a"}, {"group", "a", "b", "--clear"}, {"list", "x"}, {"observe"}, {"export"}, {"export", "--yes"},
 		{"import"}, {"compare", "a"}, {"compare", "a", "b", "--max-skew", "0s"}, {"comparisons", "--limit", "0"},
+		{"forget"}, {"forget", "a", "b"}, {"forget", "none", "--yes"},
 	} {
 		d.fail(t, append([]string{"node"}, args...)...)
 	}

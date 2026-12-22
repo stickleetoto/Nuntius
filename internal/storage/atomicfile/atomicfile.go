@@ -109,6 +109,24 @@ const staleAfter = time.Hour
 // Nuntius. Elsewhere, Write and Create clean up for their own target only.
 func RemoveStale(dir string) { removeStale(dir, "") }
 
+// RemoveLeftovers deletes every temporary file in dir. Only a caller that keeps
+// writers out may use it.
+func RemoveLeftovers(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, e := range entries {
+		if !tempName.MatchString(e.Name()) || !e.Type().IsRegular() {
+			continue
+		}
+		if err := Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 // removeStale is best effort: a leftover must not stop the write that follows.
 func removeStale(dir, prefix string) {
 	entries, _ := os.ReadDir(dir)

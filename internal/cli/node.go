@@ -27,7 +27,8 @@ const nodeUsage = `usage:
   nuntius node export [--out FILE] [--force] [--detail [--yes]]
   nuntius node import <file|directory>... [--name NAME]
   nuntius node compare <device> <device> [--max-skew 10m] [--save]
-  nuntius node comparisons [--limit 10]`
+  nuntius node comparisons [--limit 10]
+  nuntius node forget <device> [--observation obs-...] [--yes]`
 
 func (a *App) runNode(ctx context.Context, args []string, jsonMode bool) error {
 	if len(args) == 0 {
@@ -36,7 +37,7 @@ func (a *App) runNode(ctx context.Context, args []string, jsonMode bool) error {
 	commands := map[string]func(context.Context, []string, bool) error{
 		"add": a.nodeAdd, "rename": a.nodeRename, "group": a.nodeGroup, "list": a.nodeList,
 		"observe": a.nodeObserve, "export": a.nodeExport, "import": a.nodeImport,
-		"compare": a.nodeCompare, "comparisons": a.nodeComparisons,
+		"compare": a.nodeCompare, "comparisons": a.nodeComparisons, "forget": a.nodeForget,
 	}
 	run, ok := commands[args[0]]
 	if !ok {
@@ -441,6 +442,48 @@ func (a *App) nodeComparisons(ctx context.Context, args []string, jsonMode bool)
 			fmt.Fprintln(a.out)
 		}
 		a.printComparison(c)
+	}
+	return nil
+}
+
+func (a *App) nodeForget(ctx context.Context, args []string, jsonMode bool) error {
+	o, err := parseOptions(args, []string{"--observation"}, []string{"--yes"})
+	if err != nil {
+		return err
+	}
+	if len(o.args) != 1 {
+		return errors.New("usage: nuntius node forget <device> [--observation obs-...] [--yes]")
+	}
+	observation := o.values["--observation"]
+	plan, err := a.nodes.PlanForget(ctx, o.args[0], observation)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.err, "This deletes from this computer:\n  - stored observations of %q: %d\n", plan.Alias, plan.Observations)
+	switch {
+	case plan.Registration:
+		fmt.Fprintln(a.err, "  - its registration (name, group and ID)")
+	case observation == "":
+		fmt.Fprintf(a.err, "%q is this device, so its registration and permanent ID stay.\n", plan.Alias)
+	}
+	fmt.Fprintln(a.err, "Saved comparisons and exported files stay. This cannot be undone.")
+	if !o.flags["--yes"] {
+		if err := a.confirm(ctx, "Type yes to continue: "); err != nil {
+			return err
+		}
+	}
+	done, err := a.nodes.Forget(ctx, plan, observation)
+	if err != nil {
+		return err
+	}
+	if jsonMode {
+		return a.printValue(done, true)
+	}
+	fmt.Fprintf(a.out, "Deleted observations of %q: %d\n", done.Alias, done.Observations)
+	if done.Registration {
+		fmt.Fprintf(a.out, "%q is no longer registered. Importing one of its files registers it again.\n", done.Alias)
+	} else {
+		fmt.Fprintf(a.out, "%q is still registered.\n", done.Alias)
 	}
 	return nil
 }

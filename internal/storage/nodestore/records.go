@@ -105,6 +105,31 @@ func (r records) add(ctx context.Context, key recordKey, value any) (added bool,
 	return true, removed, nil
 }
 
+// remove deletes one entry, or everything it ever stored when id is empty.
+// Unrelated files stay. The caller holds the store lock.
+func (r records) remove(id string) (removed int, err error) {
+	keys, err := r.keys()
+	if err != nil {
+		return 0, err
+	}
+	for _, key := range keys {
+		if id != "" && key.id != id {
+			continue
+		}
+		if err := atomicfile.Remove(filepath.Join(r.dir, key.name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return removed, err
+		}
+		removed++
+	}
+	if id == "" {
+		if err := atomicfile.RemoveLeftovers(r.dir); err != nil {
+			return removed, err
+		}
+		os.Remove(r.dir) // fails when unrelated files are left
+	}
+	return removed, nil
+}
+
 // load decodes up to limit entries, newest first. A limit of 0 means all.
 // Damaged entries are skipped, kept on disk and returned as a DamagedError.
 func load[T any](ctx context.Context, r records, limit int) ([]T, error) {

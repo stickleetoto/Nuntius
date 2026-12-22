@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -168,6 +169,42 @@ func (s NodeService) Latest(ctx context.Context, ref string) (model.Node, *model
 	}
 	latest[0].Detail, latest[0].Extended = model.DetailBasic, nil
 	return node, &latest[0], err
+}
+
+// PlanForget describes what Forget would delete, so the user can confirm it.
+func (s NodeService) PlanForget(ctx context.Context, ref, observationID string) (model.ForgetResult, error) {
+	node, err := s.Resolve(ctx, ref)
+	if err != nil {
+		return model.ForgetResult{}, err
+	}
+	identity, err := s.Storage.Identity(ctx)
+	if err != nil && !errors.Is(err, port.ErrNoIdentity) {
+		return model.ForgetResult{}, err
+	}
+	keys, err := s.Observations.ObservationIndex(ctx, node.ID)
+	if err != nil {
+		return model.ForgetResult{}, err
+	}
+	plan := model.ForgetResult{NodeID: node.ID, Alias: node.Alias, Observations: len(keys), Registration: node.ID != identity.ID}
+	if observationID != "" {
+		if !slices.ContainsFunc(keys, func(key model.ObservationKey) bool { return key.ID == observationID }) {
+			return model.ForgetResult{}, fmt.Errorf("observation %q of %q: %w", observationID, node.Alias, port.ErrNotFound)
+		}
+		plan.Observations, plan.Registration = 1, false
+	}
+	return plan, nil
+}
+
+// Forget deletes stored observations first. If it is interrupted, the device
+// is still listed and the command can be repeated.
+func (s NodeService) Forget(ctx context.Context, plan model.ForgetResult, observationID string) (model.ForgetResult, error) {
+	var err error
+	if plan.Observations, err = s.Observations.DeleteObservations(ctx, plan.NodeID, observationID); err != nil || !plan.Registration {
+		return plan, err
+	}
+	return plan, s.Storage.UpdateNodes(ctx, func(nodes []model.Node) ([]model.Node, error) {
+		return slices.DeleteFunc(nodes, func(node model.Node) bool { return node.ID == plan.NodeID }), nil
+	})
 }
 
 // List returns registered devices ordered by group and alias.

@@ -864,7 +864,7 @@ Usage:
   nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
   nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
   nuntius history [--limit 10] [--json]
-  nuntius node add|rename|group|list|observe|export|import|compare|comparisons
+  nuntius node add|rename|group|list|observe|export|import|compare|comparisons|forget
   nuntius mcp
   nuntius version
 

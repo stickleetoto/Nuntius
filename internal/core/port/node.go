@@ -52,6 +52,9 @@ type ObservationStorage interface {
 	// Damaged entries are skipped and reported with a DamagedError.
 	Observations(ctx context.Context, nodeID string, limit int) ([]model.Observation, error)
 	ObservationIndex(ctx context.Context, nodeID string) ([]model.ObservationKey, error)
+	// DeleteObservations removes one observation, or all of a device when
+	// observationID is empty, and returns how many were removed.
+	DeleteObservations(ctx context.Context, nodeID, observationID string) (int, error)
 }
 
 type ComparisonStorage interface {

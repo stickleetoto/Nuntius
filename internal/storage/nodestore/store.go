@@ -140,6 +140,19 @@ func (s *Store) ObservationIndex(_ context.Context, nodeID string) ([]model.Obse
 	return out, nil
 }
 
+func (s *Store) DeleteObservations(ctx context.Context, nodeID, observationID string) (int, error) {
+	dir, err := s.observations(nodeID)
+	if err != nil {
+		return 0, err
+	}
+	release, err := s.lock(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return dir.remove(observationID)
+}
+
 func (s *Store) SaveComparison(ctx context.Context, c model.NodeComparison) error {
 	if !service.ValidID(service.ComparisonIDPrefix, c.ID) {
 		return errors.New("invalid comparison ID")

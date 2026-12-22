@@ -26,6 +26,10 @@ if ($code -ne 0) {
     exit 0
 }
 
+# The Microsoft Store source asks for an agreement and is not needed here.
+Invoke-WinGet source remove --name msstore --disable-interactivity
+if ($code -ne 0) { throw 'the store source is still there' }
+
 $server = Start-Process python -ArgumentList '-m', 'http.server', '8000', '--bind', '127.0.0.1', '--directory', $Dist -PassThru -WindowStyle Hidden
 try {
     $provenance = Get-Content (Join-Path $Dist provenance.json) -Raw | ConvertFrom-Json
@@ -33,7 +37,7 @@ try {
     foreach ($try in 1..20) {
         try { Invoke-WebRequest http://localhost:8000/provenance.json -OutFile (Join-Path $env:RUNNER_TEMP probe) ; break } catch { Start-Sleep 1 }
     }
-    Invoke-WinGet install --manifest $Manifests --accept-package-agreements --accept-source-agreements --disable-interactivity
+    Invoke-WinGet install --manifest $Manifests --disable-interactivity
     if ($code -ne 0) { throw 'the installation failed' }
 
     # The current PATH is older than the installation.

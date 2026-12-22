@@ -185,7 +185,8 @@ func codeDigest(secret string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Revoke takes effect with the device's next request. Reports stay stored.
+// Revoke takes effect with the device's next request. It also cancels unused
+// codes that would let the device return. Reports stay stored.
 func (a Admin) Revoke(ctx context.Context, ref string) (model.HubNode, error) {
 	var revoked model.HubNode
 	now := a.now()
@@ -194,10 +195,17 @@ func (a Admin) Revoke(ctx context.Context, ref string) (model.HubNode, error) {
 		if err != nil {
 			return err
 		}
-		if node.State == model.HubNodeRevoked {
+		cancelled := false
+		for i := range state.Codes {
+			if c := &state.Codes[i]; c.NodeID == node.ID && c.UsedAt == nil && c.CancelledAt == nil && now.Before(c.ExpiresAt) {
+				c.CancelledAt, cancelled = &now, true
+			}
+		}
+		if node.State != model.HubNodeRevoked {
+			node.State, node.RevokedAt, node.Certificates = model.HubNodeRevoked, &now, []model.IssuedCertificate{}
+		} else if !cancelled {
 			return fmt.Errorf("%q is already revoked", node.Alias)
 		}
-		node.State, node.RevokedAt, node.Certificates = model.HubNodeRevoked, &now, []model.IssuedCertificate{}
 		revoked = *node
 		return nil
 	})

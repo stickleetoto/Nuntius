@@ -223,6 +223,41 @@ func TestCodeCannotTakeOverDevice(t *testing.T) {
 	}
 }
 
+func TestRevocationCancelsUnusedCodes(t *testing.T) {
+	h := startHub(t, Limits{})
+	d := h.mustEnroll("pi")
+	refused := func(code string) {
+		t.Helper()
+		if _, status, failure := h.enroll(code, d.id); status != http.StatusForbidden || failure != hubapi.CodeRefused {
+			t.Fatal(status, failure)
+		}
+	}
+	revoke := func() error { _, err := h.admin.Revoke(ctx, "pi"); return err }
+	before, other := h.code(CodeOptions{Node: "pi"}), h.code(CodeOptions{Alias: "other"})
+	if err := revoke(); err != nil {
+		t.Fatal(err)
+	}
+	refused(before)
+	// The operator may change their mind after making a code for a return.
+	after := h.code(CodeOptions{Node: "pi"})
+	if err := revoke(); err != nil {
+		t.Fatal(err)
+	}
+	refused(after)
+	if err := revoke(); err == nil {
+		t.Fatal("nothing was left to revoke")
+	}
+	if n := h.refusals("cancelled_code"); n != 1 {
+		t.Fatal(n, "refusals in the audit trail")
+	}
+	if d, status, failure := h.enroll(other, service.NewID("node")); d == nil {
+		t.Fatal("a code for another device was cancelled", status, failure)
+	}
+	if d, status, failure := h.enroll(h.code(CodeOptions{Node: "pi"}), d.id); d == nil {
+		t.Fatal(status, failure)
+	}
+}
+
 func TestReportResults(t *testing.T) {
 	h := startHub(t, Limits{})
 	d := h.mustEnroll("pi")

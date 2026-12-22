@@ -35,6 +35,8 @@ type EnrollmentCode struct {
 	Group     string     `json:"group,omitempty"`
 	NodeID    string     `json:"node_id,omitempty"`
 	UsedAt    *time.Time `json:"used_at,omitempty"`
+	// CancelledAt is set when the device was revoked before the code was used.
+	CancelledAt *time.Time `json:"cancelled_at,omitempty"`
 }
 
 // HubReport is one stored observation with the hub's view of its arrival.

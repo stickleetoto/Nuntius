@@ -61,7 +61,7 @@ nuntius hub code --node kitchen-pi     # allows the same device to return
 nuntius agent enroll 192.0.2.10 --replace     # on the device
 ```
 
-`agent run` ends with exit code 78 after a revocation. Service managers should not restart it then.
+A revocation also cancels unused codes made for the device before. `agent run` ends with exit code 78 after a revocation. Service managers should not restart it then.
 
 ## Back up
 

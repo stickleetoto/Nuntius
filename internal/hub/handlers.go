@@ -270,7 +270,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// findCode answers unknown, used and expired codes with the same message. Only
+// findCode answers unknown, used, cancelled and expired codes with the same message. Only
 // the audit trail tells them apart. Looking up a digest leaks no timing about
 // the secret, which has 160 random bits.
 func findCode(codes []model.EnrollmentCode, text string, now time.Time) (*model.EnrollmentCode, error) {
@@ -286,6 +286,8 @@ func findCode(codes []model.EnrollmentCode, text string, now time.Time) (*model.
 			continue
 		}
 		switch {
+		case code.CancelledAt != nil:
+			return code, refusal{"cancelled_code", message}
 		case code.UsedAt != nil:
 			return code, refusal{"used_code", message}
 		case !now.Before(code.ExpiresAt) || now.Before(code.CreatedAt.Add(-time.Minute)):

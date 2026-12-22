@@ -7,7 +7,7 @@
 | A stranger reads or sends reports | Mutual TLS on the report port | `TestReportPortNeedsHubCertificate` |
 | A false hub collects codes or reports | Fingerprint in the code, private authority afterwards | `TestEnrollmentTrustsOnlyTheNamedHub` |
 | A code is used twice, late or for another device | Single use, lifetime, binding with `--node` | `TestCodeWorksOnce`, `TestCodeCannotTakeOverDevice` |
-| A lost device keeps reporting | Registry check on every request | `TestRevocationEndsOpenConnection` |
+| A lost device keeps reporting | Registry check on every request. A revocation cancels unused codes for the device | `TestRevocationEndsOpenConnection`, `TestRevocationCancelsUnusedCodes` |
 | One device reports as another | Device ID comes from the certificate | `TestReportResults` |
 | One device floods the hub | Request, byte and connection limits per device, body limit | `TestLimitsArePerDevice`, `TestConnectionsArePerDevice`, `TestBadRequests` |
 | A hub controls devices | No such message exists. Redirects and proxies are ignored | by design |

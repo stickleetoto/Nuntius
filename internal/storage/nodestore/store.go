@@ -101,21 +101,21 @@ func (s *Store) UpdateNodes(ctx context.Context, edit func([]model.Node) ([]mode
 	return s.write("registry.json", registry{Version: schemaVersion, Nodes: nodes})
 }
 
-func (s *Store) SaveObservation(ctx context.Context, o model.Observation) (bool, error) {
+func (s *Store) SaveObservation(ctx context.Context, o model.Observation) (added bool, removed int, err error) {
 	if !service.ValidID(service.ObservationIDPrefix, o.ID) {
-		return false, errors.New("invalid observation ID")
+		return false, 0, errors.New("invalid observation ID")
 	}
 	dir, err := s.observations(o.NodeID)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	release, err := s.lock(ctx)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	defer release()
 	result, err := dir.Add(ctx, records.Key{At: o.ObservedAt, ID: o.ID}, o)
-	return result.Added, err
+	return result.Added, len(result.Removed), err
 }
 
 func (s *Store) Observations(ctx context.Context, nodeID string, limit int) ([]model.Observation, error) {
@@ -140,6 +140,19 @@ func (s *Store) ObservationIndex(_ context.Context, nodeID string) ([]model.Obse
 		out[i] = model.ObservationKey{ID: key.ID, ObservedAt: key.At}
 	}
 	return out, nil
+}
+
+func (s *Store) DeleteObservations(ctx context.Context, nodeID, observationID string) (int, error) {
+	dir, err := s.observations(nodeID)
+	if err != nil {
+		return 0, err
+	}
+	release, err := s.lock(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return dir.RemoveID(observationID)
 }
 
 func (s *Store) SaveComparison(ctx context.Context, c model.NodeComparison) error {
@@ -179,7 +192,7 @@ func (s *Store) read(ctx context.Context, name string, into any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(s.dir, name))
+	data, err := atomicfile.Read(filepath.Join(s.dir, name))
 	if err != nil {
 		return err
 	}

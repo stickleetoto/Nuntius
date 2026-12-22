@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
+	"nuntius/internal/core/service"
 )
 
 type fixedState struct{ state model.NetworkState }
@@ -130,6 +133,55 @@ func TestOfflineComparisonOfTwoDevices(t *testing.T) {
 	}
 }
 
+func TestDamagedFilesAreNamedAndSkipped(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	d := newDevice(t, hostState("linux", "arm64", 1500, now))
+	d.run(t, "node", "add", "pi")
+	d.run(t, "node", "add", "desk", "--id", service.NewID("node"))
+	desk, err := d.nodes.Resolve(context.Background(), "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	damage := func(pattern string) string {
+		files, _ := filepath.Glob(filepath.Join(d.root, "node", pattern))
+		if len(files) == 0 {
+			t.Fatal(pattern)
+		}
+		newest := files[len(files)-1]
+		if err := os.WriteFile(newest, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return newest
+	}
+	for i := range 2 {
+		o := service.BuildObservation(desk.ID, hostState("linux", "arm64", 1400, now.Add(time.Duration(i)*time.Minute)), service.LinkFacts{}, model.DetailBasic)
+		if _, err := d.imports.Import(context.Background(), o, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.run(t, "node", "observe")
+	d.run(t, "node", "compare", "pi", "desk", "--save")
+
+	bad := damage("observations/" + desk.ID + "/*.json")
+	if out := d.run(t, "node", "compare", "pi", "desk", "--save"); !strings.Contains(out, "Damaged observations skipped: 1") || !strings.Contains(d.err.String(), bad) {
+		t.Fatal(out, d.err)
+	}
+	bad = damage("comparisons/*.json")
+	if out := d.run(t, "node", "comparisons"); strings.Count(out, "ipv4.mtu") != 1 || !strings.Contains(d.err.String(), bad) {
+		t.Fatal(out, d.err)
+	}
+	// Without any readable observation the command fails but still names the files.
+	bad = damage("observations/" + desk.ID + "/*.json")
+	files, _ := filepath.Glob(filepath.Join(filepath.Dir(bad), "*.json"))
+	if err := os.WriteFile(files[0], nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.fail(t, "node", "compare", "pi", "desk")
+	if !strings.Contains(d.err.String(), files[0]) || !strings.Contains(d.err.String(), files[1]) {
+		t.Fatal(d.err)
+	}
+}
+
 func TestDetailedExportNeedsConsent(t *testing.T) {
 	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
 	d.run(t, "node", "add", "pi")
@@ -150,6 +202,11 @@ func TestDetailedExportNeedsConsent(t *testing.T) {
 	d.run(t, "node", "export", "--detail", "--out", path)
 	if data, _ := os.ReadFile(path); !bytes.Contains(data, []byte("same-host")) {
 		t.Fatalf("%s", data)
+	}
+	// Scripts skip the question, not the list of added fields.
+	d.run(t, "node", "export", "--detail", "--yes", "--force", "--out", path)
+	if notice := d.err.String(); !strings.Contains(notice, path) || !strings.Contains(notice, "IP addresses") || strings.Contains(notice, "Type yes") {
+		t.Fatal(notice)
 	}
 }
 
@@ -215,12 +272,189 @@ func TestImportReportsEachBadFile(t *testing.T) {
 	d.fail(t, "node", "import", t.TempDir())
 }
 
+// cancelAfterSave ends the command once the first file is stored.
+type cancelAfterSave struct {
+	port.ObservationStorage
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterSave) SaveObservation(ctx context.Context, o model.Observation) (bool, int, error) {
+	defer c.cancel()
+	return c.ObservationStorage.SaveObservation(ctx, o)
+}
+
+func TestInterruptedImportReportsWhatWasDone(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	d.run(t, "node", "add", "pi")
+	dir := t.TempDir()
+	for _, name := range []string{"a.json", "b.json", "c.json"} {
+		d.run(t, "node", "export", "--out", filepath.Join(dir, name))
+	}
+	store := d.imports.Observations
+	for _, args := range [][]string{{"node", "import", dir}, {"node", "import", dir, "--json"}} {
+		ctx, cancel := context.WithCancel(context.Background())
+		d.imports.Observations = cancelAfterSave{store, cancel}
+		d.out.Reset()
+		d.err.Reset()
+		err := d.Run(ctx, args)
+		if !errors.Is(err, context.Canceled) || !strings.Contains(d.err.String(), "2 of 3 files") || !strings.Contains(d.out.String(), "pi") {
+			t.Fatal(err, d.out, d.err)
+		}
+	}
+}
+
+// fullStore behaves as if every save removed two old entries.
+type fullStore struct{ port.ObservationStorage }
+
+func (f fullStore) SaveObservation(ctx context.Context, o model.Observation) (bool, int, error) {
+	added, _, err := f.ObservationStorage.SaveObservation(ctx, o)
+	return added, 2, err
+}
+
+func TestRetentionIsReported(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	d.run(t, "node", "add", "pi")
+	d.imports.Observations = fullStore{d.imports.Observations}
+	dir := t.TempDir()
+	for _, name := range []string{"a.json", "b.json"} {
+		d.run(t, "node", "export", "--out", filepath.Join(dir, name))
+	}
+	if out := d.run(t, "node", "import", dir); !strings.Contains(out, "Old observations removed: 4.") {
+		t.Fatal(out)
+	}
+	if out := d.run(t, "node", "observe"); !strings.Contains(out, "Old observations removed: 2.") {
+		t.Fatal(out)
+	}
+}
+
+func TestForgetDeletesOnlyWhatWasConfirmed(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	ctx := context.Background()
+	d.run(t, "node", "add", "desk")
+	d.run(t, "node", "observe")
+	remote := service.NewID("node")
+	var ids []string
+	for i := range 3 {
+		o := service.BuildObservation(remote, hostState("linux", "arm64", 1500, time.Now().Add(time.Duration(i)*time.Second)), service.LinkFacts{}, model.DetailBasic)
+		if _, err := d.imports.Import(ctx, o, "pi"); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, o.ID)
+	}
+	dir := filepath.Join(d.root, "node", "observations", remote)
+	leftover := filepath.Join(dir, ".nuntius-0123456789abcdef-1.tmp")
+	if err := os.WriteFile(leftover, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stored := func(id string) int {
+		keys, err := d.nodes.Observations.ObservationIndex(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(keys)
+	}
+
+	if err := d.fail(t, "node", "forget", "pi"); !errors.Is(err, errDeclined) || stored(remote) != 3 || !strings.Contains(d.err.String(), "its registration") {
+		t.Fatal(err, d.err)
+	}
+	for _, bad := range []string{service.NewID("obs"), "../../identity.json"} {
+		if err := d.fail(t, "node", "forget", "pi", "--yes", "--observation", bad); !errors.Is(err, port.ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+	d.in = strings.NewReader("yes\n")
+	if out := d.run(t, "node", "forget", "pi", "--observation", ids[2]); stored(remote) != 2 || !strings.Contains(out, "still registered") {
+		t.Fatal(out)
+	}
+	var result model.ForgetResult
+	if err := json.Unmarshal([]byte(d.run(t, "node", "forget", "PI", "--yes", "--json")), &result); err != nil || result != (model.ForgetResult{NodeID: remote, Alias: "pi", Observations: 2, Registration: true}) {
+		t.Fatal(result, err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("observation directory left behind", err)
+	}
+	d.fail(t, "node", "forget", "pi", "--yes")
+
+	// This device keeps its registration and permanent ID.
+	before, _ := d.nodes.Storage.Identity(ctx)
+	if out := d.run(t, "node", "forget", "desk", "--yes"); !strings.Contains(out, `"desk" is still registered`) || !strings.Contains(d.err.String(), "permanent ID stay") {
+		t.Fatal(out, d.err)
+	}
+	if after, err := d.nodes.Storage.Identity(ctx); err != nil || after != before || stored(before.ID) != 0 {
+		t.Fatal(after, err)
+	}
+	d.run(t, "node", "observe")
+}
+
+func TestImportWarnsAboutFutureObservation(t *testing.T) {
+	for ahead, warn := range map[time.Duration]bool{3 * time.Hour: true, 5 * time.Minute: false, -3 * time.Hour: false} {
+		pi := newDevice(t, hostState("linux", "arm64", 1500, time.Now().Add(ahead)))
+		path := filepath.Join(t.TempDir(), "pi.json")
+		pi.run(t, "node", "add", "pi")
+		pi.run(t, "node", "export", "--out", path)
+		reader := newDevice(t, model.NetworkState{})
+		reader.run(t, "node", "import", path)
+		if got := strings.Contains(reader.err.String(), "node forget"); got != warn {
+			t.Errorf("%s: %q", ahead, reader.err)
+		}
+	}
+}
+
+// Whatever the CLI exports, another installation can import.
+func TestLargeExportsAreImportable(t *testing.T) {
+	for _, interfaces := range []int{255, 256, 257, 400} {
+		state := hostState("linux", "arm64", 1500, time.Now())
+		for i := len(state.Interfaces); i < interfaces; i++ {
+			iface := model.NetworkInterface{Name: fmt.Sprintf("veth%d<&>\u202e", i), MTU: 1500}
+			for a := range 300 {
+				iface.Addresses = append(iface.Addresses, model.IPAddress{CIDR: fmt.Sprintf("2001:db8:%x::%x/64", i, a)})
+			}
+			state.Interfaces = append(state.Interfaces, iface)
+		}
+		d := newDevice(t, state)
+		d.run(t, "node", "add", "server")
+		dir := t.TempDir()
+		basic, detail := filepath.Join(dir, "basic.json"), filepath.Join(dir, "detail.json")
+		out := d.run(t, "node", "export", "--out", basic)
+		if strings.Contains(out, "Not collected: links (truncated)") != (interfaces > 256) {
+			t.Error(interfaces, out)
+		}
+		d.run(t, "node", "export", "--out", detail, "--detail", "--yes")
+		for _, path := range []string{basic, detail} {
+			if info, err := os.Stat(path); err != nil || info.Size() > service.MaxObservationBytes {
+				t.Fatal(info, err)
+			}
+		}
+		newDevice(t, model.NetworkState{}).run(t, "node", "import", basic, detail)
+	}
+}
+
+func TestInvalidExportWritesNothing(t *testing.T) {
+	d := newDevice(t, hostState("not a platform", "arm64", 1500, time.Now()))
+	d.run(t, "node", "add", "pi")
+	path := filepath.Join(t.TempDir(), "out.json")
+	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.fail(t, "node", "export", "--force", "--out", path); !strings.Contains(err.Error(), "/source/os") {
+		t.Fatal(err)
+	}
+	d.fail(t, "node", "export")
+	if data, _ := os.ReadFile(path); string(data) != "keep" {
+		t.Fatalf("%s", data)
+	}
+	if _, err := os.Stat(filepath.Join(d.root, "exports")); err == nil {
+		t.Fatal("created an export directory for a refused export")
+	}
+}
+
 func TestNodeCommandErrors(t *testing.T) {
 	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
 	for _, args := range [][]string{
 		{}, {"unknown"}, {"add"}, {"add", "a", "b"}, {"add", "a", "--id", "1"}, {"rename", "a"}, {"rename", "none", "b"},
 		{"group", "a"}, {"group", "a", "b", "--clear"}, {"list", "x"}, {"observe"}, {"export"}, {"export", "--yes"},
 		{"import"}, {"compare", "a"}, {"compare", "a", "b", "--max-skew", "0s"}, {"comparisons", "--limit", "0"},
+		{"forget"}, {"forget", "a", "b"}, {"forget", "none", "--yes"},
 	} {
 		d.fail(t, append([]string{"node"}, args...)...)
 	}

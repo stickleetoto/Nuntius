@@ -107,12 +107,37 @@ func TestNodeRegistration(t *testing.T) {
 func TestRefusedFirstRegistrationCreatesNoIdentity(t *testing.T) {
 	store := &memoryNodes{nodes: []model.Node{{ID: NewID(NodeIDPrefix), Alias: "desk"}}}
 	s := NodeService{Storage: store}
-	for _, alias := range []string{"", "Desk", "node-1", "tab\tname", "\x1b[31mred", strings.Repeat("a", 65)} {
+	for _, alias := range []string{"", "Desk", "node-1", "-pi", "--force", " -x", "tab\tname", "\x1b[31mred", strings.Repeat("a", 65)} {
 		if _, err := s.AddLocal(context.Background(), alias, ""); err == nil {
 			t.Fatalf("accepted %q", alias)
 		}
 	}
 	if store.identity.ID != "" || len(store.nodes) != 1 {
 		t.Fatal(store)
+	}
+}
+
+// macOS hands over file names and input in decomposed form.
+func TestAliasComparisonComposesHangul(t *testing.T) {
+	ctx := context.Background()
+	s := NodeService{Storage: &memoryNodes{}}
+	const composed, decomposed = "거실 각PC", "\u1100\u1165\u1109\u1175\u11af \u1100\u1161\u11a8pc"
+	node, err := s.Add(ctx, model.Node{ID: NewID(NodeIDPrefix), Alias: composed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, alias := range []string{decomposed, "거시\u11af 가\u11a8PC"} {
+		if _, err := s.Add(ctx, model.Node{ID: NewID(NodeIDPrefix), Alias: alias}); err == nil {
+			t.Errorf("accepted look-alike %+q", alias)
+		}
+		if got, err := s.Resolve(ctx, alias); err != nil || got.ID != node.ID {
+			t.Error(got, err)
+		}
+	}
+	// Not a syllable: a lone vowel, a compatibility jamo, a second final.
+	for _, text := range []string{"\u1161", "ㄱㅏ", "각\u11a8", "\u1100", "plain", ""} {
+		if got := composeHangul(text); got != text {
+			t.Errorf("%+q became %+q", text, got)
+		}
 	}
 }

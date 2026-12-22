@@ -21,8 +21,9 @@
 - `node add`, `rename`, `group` and `list` register devices under a random permanent ID with a local name and group.
 - `node export`, `import` and `observe` exchange observations as validated JSON files. The default file holds no addresses, hardware IDs or names. `--detail` asks for consent first.
 - `node compare` and `comparisons` compare MTU, default routes, DNS state and active links of two devices offline, with a warning when the observations are too far apart.
+- `node forget` deletes the stored observations and registration of a device, or one observation, after confirmation.
 - MCP tools `nuntius_nodes`, `nuntius_node_observation` and `nuntius_node_comparisons`, all read-only.
-- CI on Windows, Linux (x64 and ARM64) and macOS (Intel and Apple silicon) with Go 1.23 and 1.27.
+- CI on Windows, Linux (x64 and ARM64) and macOS (Intel and Apple silicon) with Go 1.23 and 1.27, plus build checks for 32-bit x86 and ARMv7 Linux.
 
 ### Changed
 
@@ -31,6 +32,9 @@
 ### Fixed
 
 - Two snapshots saved under the same name at the same time no longer share a temporary file. State files are flushed before they replace the previous version.
+- On Windows, saving or reading state no longer fails when another Nuntius process has the file open for a moment.
+- Terminal output escapes control characters in file, process and host names.
+- `diff` lists changes of the same kind in a stable order. It changed from run to run before.
 
 ### Compatibility
 

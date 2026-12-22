@@ -86,7 +86,7 @@ func (d Dir) Add(ctx context.Context, key Key, value any) (Result, error) {
 		if existing.ID != key.ID {
 			continue
 		}
-		stored, err := os.ReadFile(filepath.Join(d.Path, existing.name()))
+		stored, err := atomicfile.Read(filepath.Join(d.Path, existing.name()))
 		if err != nil {
 			return Result{}, err
 		}
@@ -116,11 +116,36 @@ func (d Dir) Add(ctx context.Context, key Key, value any) (Result, error) {
 
 // Remove deletes an entry. A missing entry is not an error.
 func (d Dir) Remove(key Key) error {
-	err := os.Remove(filepath.Join(d.Path, key.name()))
+	err := atomicfile.Remove(filepath.Join(d.Path, key.name()))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	return err
+}
+
+// RemoveID deletes one entry, or everything it ever stored when id is empty.
+// Unrelated files stay.
+func (d Dir) RemoveID(id string) (removed int, err error) {
+	keys, err := d.Keys()
+	if err != nil {
+		return 0, err
+	}
+	for _, key := range keys {
+		if id != "" && key.ID != id {
+			continue
+		}
+		if err := d.Remove(key); err != nil {
+			return removed, err
+		}
+		removed++
+	}
+	if id == "" {
+		if err := atomicfile.RemoveLeftovers(d.Path); err != nil {
+			return removed, err
+		}
+		os.Remove(d.Path) // fails when unrelated files are left
+	}
+	return removed, nil
 }
 
 // Size returns the file size of an entry, or 0 when it is gone.
@@ -132,30 +157,37 @@ func (d Dir) Size(key Key) int64 {
 	return info.Size()
 }
 
-// Read decodes one entry.
+// Read decodes one entry. An undecodable one returns a port.DamagedError.
 func Read[T any](d Dir, key Key) (T, error) {
 	var value T
-	data, err := os.ReadFile(filepath.Join(d.Path, key.name()))
+	path := filepath.Join(d.Path, key.name())
+	data, err := atomicfile.Read(path)
 	if err != nil {
 		return value, err
 	}
-	if err := json.Unmarshal(data, &value); err != nil {
-		return value, fmt.Errorf("decode %s: %w", key.name(), err)
+	if json.Unmarshal(data, &value) != nil {
+		return value, &port.DamagedError{Entries: []port.DamagedEntry{{ID: key.ID, Path: path}}}
 	}
 	return value, nil
 }
 
 // Load decodes up to limit entries, newest first. A limit of 0 means all.
+// Damaged entries are skipped, kept on disk and returned as a DamagedError
+// beside the readable ones.
 func Load[T any](ctx context.Context, d Dir, limit int) ([]T, error) {
 	keys, err := d.Keys()
 	if err != nil {
 		return nil, err
 	}
-	if limit > 0 && len(keys) > limit {
-		keys = keys[:limit]
+	if limit == 0 {
+		limit = len(keys)
 	}
-	out := make([]T, 0, len(keys))
+	out := make([]T, 0, min(limit, len(keys)))
+	damaged := &port.DamagedError{}
 	for _, key := range keys {
+		if len(out) == limit {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -163,10 +195,17 @@ func Load[T any](ctx context.Context, d Dir, limit int) ([]T, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			continue // removed by retention in another process
 		}
+		if one, ok := err.(*port.DamagedError); ok {
+			damaged.Entries = append(damaged.Entries, one.Entries...)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, value)
+	}
+	if len(damaged.Entries) > 0 {
+		return out, damaged
 	}
 	return out, nil
 }

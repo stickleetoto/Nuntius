@@ -76,7 +76,7 @@ func (s *Store) Authority(ctx context.Context) (*pki.Authority, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(s.path("authority.pem"))
+	data, err := atomicfile.Read(s.path("authority.pem"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotInitialized
 	}
@@ -219,7 +219,7 @@ func (s *Store) read(ctx context.Context, name string, into any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(s.path(name))
+	data, err := atomicfile.Read(s.path(name))
 	if err != nil {
 		return err
 	}

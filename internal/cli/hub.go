@@ -216,8 +216,8 @@ func (a *App) hubRevoke(ctx context.Context, args []string, jsonMode bool) error
 		return err
 	}
 	if !o.flags["--yes"] {
-		fmt.Fprintf(a.err, "%q can no longer report until it enrolls again. Its stored reports stay.\nType yes to continue: ", node.Alias)
-		if err := a.confirm(ctx, errors.New("cancelled; the device can still report")); err != nil {
+		question := fmt.Sprintf("%q can no longer report until it enrolls again. Its stored reports stay.\nType yes to continue: ", node.Alias)
+		if err := a.confirm(ctx, question, errors.New("cancelled; the device can still report")); err != nil {
 			return err
 		}
 	}

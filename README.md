@@ -25,7 +25,7 @@ nuntius trace <host> [--max-hops 20] [--probe-timeout 2s] [--json]
 nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
 nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
 nuntius history [--limit 10] [--json]
-nuntius node add|rename|group|list|observe|export|import|compare|comparisons
+nuntius node add|rename|group|list|observe|export|import|compare|comparisons|forget
 nuntius hub init|hosts|code|serve|nodes|revoke|audit
 nuntius agent enroll|run|status
 nuntius mcp
@@ -91,10 +91,14 @@ nuntius node compare desktop pi --save
 
 - `node add` creates a random permanent ID. Renaming the device or its host does not change it.
 - A normal export contains link kinds, MTU, link state, whether a default route exists, and how many DNS servers are set. It contains no IP or MAC address, host name, interface name, Wi-Fi name or process name.
-- `node export --detail` lists the extra fields and the file path, then waits for you to type `yes`. Any other answer writes nothing. Scripts can confirm with `--yes`.
-- `node import` accepts files and directories, checks every field, and stores the same observation once. A new device gets a name derived from its ID.
+- `node export --detail` lists the extra fields and the file path, then waits for you to type `yes`. Any other answer writes nothing. Scripts can confirm with `--yes`, which still prints the list. MAC addresses inside interface names and IPv6 addresses are removed.
+- `node import` accepts files and directories, checks every field, and stores the same observation once. A new device gets a name derived from its ID. If it is interrupted, it still prints what it finished.
 - `node compare` uses the most recent pair taken within 10 minutes of each other (`--max-skew`). Without such a pair it compares the closest two and says so. A value that could not be collected is `unknown`, never a difference.
+- With a full-tunnel VPN, the default link is the tunnel, not the physical adapter below it.
 - An existing export file is kept unless you pass `--force`.
+- `node import` warns when an observation is dated more than 10 minutes after the local clock, because it would stay the newest one. It also reports how many old observations it removed.
+- A damaged observation or comparison is skipped with a warning that names the file. Nuntius never deletes it on its own.
+- `node forget pi` deletes the stored observations and the registration of a device. `--observation obs-...` deletes one observation. Both list what goes and wait for `yes` (or `--yes`). The ID and registration of the local device always stay, and so do saved comparisons and exported files.
 
 The file format is described in [docs/protocol/observation-v1.md](docs/protocol/observation-v1.md). If you clone a disk or SD card, delete `node/identity.json` in the clone's Nuntius directory before registering it.
 

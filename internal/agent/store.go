@@ -94,7 +94,7 @@ func (s *Store) lock(ctx context.Context) (func(), error) {
 
 // read leaves into unchanged when the file does not exist.
 func (s *Store) read(name string, into any) (bool, error) {
-	data, err := os.ReadFile(s.path(name))
+	data, err := atomicfile.Read(s.path(name))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}

@@ -114,16 +114,16 @@ func TestObservationsAreStoredOnce(t *testing.T) {
 	node := service.NewID("node")
 	old, recent := observation(node, 100), observation(node, 200)
 	for _, o := range []model.Observation{recent, old} {
-		if added, err := s.SaveObservation(ctx, o); err != nil || !added {
+		if added, _, err := s.SaveObservation(ctx, o); err != nil || !added {
 			t.Fatal(added, err)
 		}
 	}
-	if added, err := s.SaveObservation(ctx, old); err != nil || added {
+	if added, _, err := s.SaveObservation(ctx, old); err != nil || added {
 		t.Fatal("duplicate stored", added, err)
 	}
 	altered := old
 	altered.DNS.ServerCount = 9
-	if _, err := s.SaveObservation(ctx, altered); !errors.Is(err, port.ErrConflict) {
+	if _, _, err := s.SaveObservation(ctx, altered); !errors.Is(err, port.ErrConflict) {
 		t.Fatal(err)
 	}
 	got, err := s.Observations(ctx, node, 0)
@@ -137,6 +137,81 @@ func TestObservationsAreStoredOnce(t *testing.T) {
 	for _, bad := range []string{"..", "node-1", "../registry"} {
 		if _, err := s.Observations(ctx, bad, 0); err == nil {
 			t.Fatalf("accepted node ID %q", bad)
+		}
+	}
+}
+
+func TestDamagedRecordIsSkippedAndKept(t *testing.T) {
+	s, node := New(t.TempDir()), service.NewID("node")
+	good, bad := observation(node, 100), observation(node, 200)
+	for _, o := range []model.Observation{good, bad} {
+		if _, _, err := s.SaveObservation(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(s.dir, "observations", node, bad.ObservedAt.UTC().Format("20060102T150405.000000000Z")+"-"+bad.ID+".json")
+	if err := os.WriteFile(path, []byte(`{"observation_id":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{0, 1} {
+		got, err := s.Observations(ctx, node, limit)
+		damaged, ok := err.(*port.DamagedError)
+		if !ok || len(damaged.Entries) != 1 || damaged.Entries[0] != (port.DamagedEntry{ID: bad.ID, Path: path}) {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].ID != good.ID {
+			t.Fatal(got)
+		}
+	}
+	if data, err := os.ReadFile(path); err != nil || len(data) != 18 {
+		t.Fatalf("damaged file changed: %q %v", data, err)
+	}
+}
+
+func TestParallelImportsRegisterOnce(t *testing.T) {
+	root, node := t.TempDir(), service.NewID("node")
+	registered := make([]bool, 12)
+	var wg sync.WaitGroup
+	for i := range registered {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s := New(root)
+			imports := service.ImportService{Nodes: service.NodeService{Storage: s}, Observations: s}
+			result, err := imports.Import(ctx, observation(node, int64(i)), "")
+			if err != nil {
+				t.Error(err)
+			}
+			registered[i] = result.Registered
+		}()
+	}
+	wg.Wait()
+	count := 0
+	for _, r := range registered {
+		if r {
+			count++
+		}
+	}
+	if index, err := New(root).ObservationIndex(ctx, node); err != nil || len(index) != 12 || count != 1 {
+		t.Fatal(len(index), count, err)
+	}
+}
+
+func TestImportFillsUnknownPlatform(t *testing.T) {
+	s, node := New(t.TempDir()), service.NewID("node")
+	nodes := service.NodeService{Storage: s}
+	if _, err := nodes.Add(ctx, model.Node{ID: node, Alias: "pi", Group: "lab"}); err != nil {
+		t.Fatal(err)
+	}
+	imports := service.ImportService{Nodes: nodes, Observations: s}
+	for i, source := range []model.ObservationSource{{OS: "linux", Arch: "arm64"}, {OS: "windows", Arch: "amd64"}} {
+		o := observation(node, int64(i))
+		o.Source = source
+		if _, err := imports.Import(ctx, o, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := nodes.Resolve(ctx, "pi"); err != nil || got.OS != "linux" || got.Arch != "arm64" || got.Group != "lab" {
+			t.Fatal(got, err)
 		}
 	}
 }

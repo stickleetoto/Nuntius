@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
 	"nuntius/internal/core/service"
 	"nuntius/internal/storage/atomicfile"
+	"nuntius/internal/storage/nodestore"
 )
 
 const nodeUsage = `usage:
@@ -25,7 +27,8 @@ const nodeUsage = `usage:
   nuntius node export [--out FILE] [--force] [--detail [--yes]]
   nuntius node import <file|directory>... [--name NAME]
   nuntius node compare <device> <device> [--max-skew 10m] [--save]
-  nuntius node comparisons [--limit 10]`
+  nuntius node comparisons [--limit 10]
+  nuntius node forget <device> [--observation obs-...] [--yes]`
 
 func (a *App) runNode(ctx context.Context, args []string, jsonMode bool) error {
 	if len(args) == 0 {
@@ -34,7 +37,7 @@ func (a *App) runNode(ctx context.Context, args []string, jsonMode bool) error {
 	commands := map[string]func(context.Context, []string, bool) error{
 		"add": a.nodeAdd, "rename": a.nodeRename, "group": a.nodeGroup, "list": a.nodeList,
 		"observe": a.nodeObserve, "export": a.nodeExport, "import": a.nodeImport,
-		"compare": a.nodeCompare, "comparisons": a.nodeComparisons,
+		"compare": a.nodeCompare, "comparisons": a.nodeComparisons, "forget": a.nodeForget,
 	}
 	run, ok := commands[args[0]]
 	if !ok {
@@ -141,13 +144,15 @@ func (a *App) nodeObserve(ctx context.Context, args []string, jsonMode bool) err
 	if err != nil {
 		return err
 	}
-	if _, err := a.imports.Import(ctx, o, ""); err != nil {
+	stored, err := a.imports.Import(ctx, o, "")
+	if err != nil {
 		return err
 	}
 	if jsonMode {
 		return a.printValue(o, true)
 	}
 	fmt.Fprintf(a.out, "Stored observation %s\n", o.ID)
+	a.printRetention(stored)
 	a.printMissing(o.Missing)
 	return nil
 }
@@ -175,8 +180,9 @@ func (a *App) nodeExport(ctx context.Context, args []string, jsonMode bool) erro
 	detail := model.DetailBasic
 	if o.flags["--detail"] {
 		detail = model.DetailExtended
+		fmt.Fprintf(a.err, detailNotice, path)
 		if !o.flags["--yes"] {
-			if err := a.confirmDetail(ctx, path); err != nil {
+			if err := a.confirm(ctx, "Type yes to continue: ", errDeclined); err != nil {
 				return err
 			}
 		}
@@ -193,6 +199,7 @@ func (a *App) nodeExport(ctx context.Context, args []string, jsonMode bool) erro
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return err
 		}
+		atomicfile.RemoveStale(filepath.Dir(path))
 	}
 	publish := atomicfile.Create
 	if o.flags["--force"] {
@@ -209,24 +216,23 @@ func (a *App) nodeExport(ctx context.Context, args []string, jsonMode bool) erro
 	return nil
 }
 
-var errDeclined = errors.New("export cancelled; no file was written")
-
-// confirmDetail runs before anything is collected. Only an explicit yes counts,
-// so closed or redirected input declines.
-func (a *App) confirmDetail(ctx context.Context, path string) error {
-	fmt.Fprintf(a.err, `A detailed export adds these fields to the file:
+const detailNotice = `A detailed export adds these fields to the file:
   - host name
   - interface names and their IP addresses
   - default gateway addresses
   - DNS server addresses
 It does not add MAC addresses, Wi-Fi names, ports, connections or processes.
+Names and IPv6 addresses that contain a MAC address are shortened.
 File: %s
-Anyone who receives the file can read these values. Type yes to continue: `, path)
-	return a.confirm(ctx, errDeclined)
-}
+Anyone who receives the file can read these values.
+`
 
-// confirm returns declined for anything but yes, including closed input.
-func (a *App) confirm(ctx context.Context, declined error) error {
+var errDeclined = errors.New("cancelled; nothing was changed")
+
+// confirm runs before anything is collected or deleted. Only an explicit yes
+// counts, so closed or redirected input declines.
+func (a *App) confirm(ctx context.Context, question string, declined error) error {
+	fmt.Fprint(a.err, question)
 	line, err := a.readLine(ctx)
 	if err == nil && !strings.EqualFold(line, "yes") {
 		err = declined
@@ -279,18 +285,22 @@ func (a *App) nodeImport(ctx context.Context, args []string, jsonMode bool) erro
 	}
 	imported, failed := []service.ImportResult{}, []importFailure{}
 	for _, file := range files {
-		if err := ctx.Err(); err != nil {
-			return err
+		if ctx.Err() != nil {
+			break
 		}
 		result, err := a.importFile(ctx, file, name)
+		if err != nil && ctx.Err() != nil {
+			break
+		}
 		if err != nil {
 			failed = append(failed, importFailure{File: file, Error: err.Error()})
 			continue
 		}
 		imported = append(imported, result)
 	}
+	remaining := len(files) - len(imported) - len(failed)
 	if jsonMode {
-		if err := a.printValue(map[string]any{"imported": imported, "failed": failed}, true); err != nil {
+		if err := a.printValue(map[string]any{"imported": imported, "failed": failed, "not_processed": remaining}, true); err != nil {
 			return err
 		}
 	} else {
@@ -304,14 +314,35 @@ func (a *App) nodeImport(ctx context.Context, args []string, jsonMode bool) erro
 				fmt.Fprintf(a.out, "  New device registered. Change its name with: nuntius node rename %q <name>\n", r.Alias)
 			}
 		}
-		for _, f := range failed {
-			fmt.Fprintf(a.err, "%s: %s\n", f.File, f.Error)
+		for _, r := range imported {
+			if r.AheadSeconds > 0 {
+				fmt.Fprintf(a.err, "Warning: %s is dated %s after this computer's clock and stays the latest observation of %q until then.\n  Check both clocks. To remove it: nuntius node forget %q --observation %s\n",
+					r.ObservationID, time.Duration(r.AheadSeconds)*time.Second, r.Alias, r.Alias, r.ObservationID)
+			}
 		}
+		a.printRetention(imported...)
+		for _, f := range failed {
+			fmt.Fprintf(a.err, "%s: %s\n", escapeControl(f.File, ""), escapeControl(f.Error, ""))
+		}
+	}
+	if remaining > 0 {
+		fmt.Fprintf(a.err, "Stopped early: %d of %d files were not processed\n", remaining, len(files))
+		return ctx.Err()
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("%d of %d files were not imported", len(failed), len(files))
 	}
 	return nil
+}
+
+func (a *App) printRetention(results ...service.ImportResult) {
+	removed := 0
+	for _, r := range results {
+		removed += r.Removed
+	}
+	if removed > 0 {
+		fmt.Fprintf(a.out, "Old observations removed: %d. Each device keeps its newest %d.\n", removed, nodestore.MaxObservationsPerNode)
+	}
 }
 
 func (a *App) importFile(ctx context.Context, path, name string) (service.ImportResult, error) {
@@ -339,13 +370,18 @@ func (a *App) importFile(ctx context.Context, path, name string) (service.Import
 func importFiles(args []string) ([]string, error) {
 	var files []string
 	for _, arg := range args {
-		entries, err := os.ReadDir(arg)
-		if err != nil {
-			if info, statErr := os.Stat(arg); errors.Is(statErr, fs.ErrNotExist) || statErr == nil && info.IsDir() {
-				return nil, err
-			}
+		// Check before opening: ReadDir would block on a named pipe.
+		info, err := os.Stat(arg)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if err != nil || !info.IsDir() {
 			files = append(files, arg)
 			continue
+		}
+		entries, err := os.ReadDir(arg)
+		if err != nil {
+			return nil, err
 		}
 		found := false
 		for _, entry := range entries {
@@ -373,7 +409,7 @@ func (a *App) nodeCompare(ctx context.Context, args []string, jsonMode bool) err
 		return err
 	}
 	c, err := a.comparisons.Compare(ctx, o.args[0], o.args[1], skew)
-	if err != nil {
+	if err = a.reportDamaged(err); err != nil {
 		return err
 	}
 	if o.flags["--save"] {
@@ -404,7 +440,7 @@ func (a *App) nodeComparisons(ctx context.Context, args []string, jsonMode bool)
 		return errors.New("usage: nuntius node comparisons [--limit 10]")
 	}
 	saved, err := a.comparisons.Recent(ctx, limit)
-	if err != nil {
+	if err = a.reportDamaged(err); err != nil {
 		return err
 	}
 	if jsonMode {
@@ -420,6 +456,63 @@ func (a *App) nodeComparisons(ctx context.Context, args []string, jsonMode bool)
 		a.printComparison(c)
 	}
 	return nil
+}
+
+func (a *App) nodeForget(ctx context.Context, args []string, jsonMode bool) error {
+	o, err := parseOptions(args, []string{"--observation"}, []string{"--yes"})
+	if err != nil {
+		return err
+	}
+	if len(o.args) != 1 {
+		return errors.New("usage: nuntius node forget <device> [--observation obs-...] [--yes]")
+	}
+	observation := o.values["--observation"]
+	plan, err := a.nodes.PlanForget(ctx, o.args[0], observation)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.err, "This deletes from this computer:\n  - stored observations of %q: %d\n", plan.Alias, plan.Observations)
+	switch {
+	case plan.Registration:
+		fmt.Fprintln(a.err, "  - its registration (name, group and ID)")
+	case observation == "":
+		fmt.Fprintf(a.err, "%q is this device, so its registration and permanent ID stay.\n", plan.Alias)
+	}
+	fmt.Fprintln(a.err, "Saved comparisons and exported files stay. This cannot be undone.")
+	if !o.flags["--yes"] {
+		if err := a.confirm(ctx, "Type yes to continue: ", errDeclined); err != nil {
+			return err
+		}
+	}
+	done, err := a.nodes.Forget(ctx, plan, observation)
+	if err != nil {
+		return err
+	}
+	if jsonMode {
+		return a.printValue(done, true)
+	}
+	fmt.Fprintf(a.out, "Deleted observations of %q: %d\n", done.Alias, done.Observations)
+	if done.Registration {
+		fmt.Fprintf(a.out, "%q is no longer registered. Importing one of its files registers it again.\n", done.Alias)
+	} else {
+		fmt.Fprintf(a.out, "%q is still registered.\n", done.Alias)
+	}
+	return nil
+}
+
+// reportDamaged names skipped files and returns nil when the rest is usable.
+func (a *App) reportDamaged(err error) error {
+	var damaged *port.DamagedError
+	if !errors.As(err, &damaged) {
+		return err
+	}
+	for _, entry := range damaged.Entries {
+		fmt.Fprintf(a.err, "Warning: skipped damaged file %s\n", escapeControl(entry.Path, ""))
+	}
+	if err == error(damaged) {
+		return nil
+	}
+	return err
 }
 
 func (a *App) printComparison(c model.NodeComparison) {

@@ -114,7 +114,7 @@ func (a *App) approvedChecks(ctx context.Context, list string) ([]string, error)
 	if len(names) > agent.MaxChecks {
 		return nil, fmt.Errorf("an agent checks at most %d targets", agent.MaxChecks)
 	}
-	fmt.Fprintf(a.err, "The hub also gets the results of: %s\n", strings.Join(names, ", "))
+	fmt.Fprintf(a.err, "The hub also gets the name, host and results of these targets: %s\n", strings.Join(names, ", "))
 	return names, nil
 }
 

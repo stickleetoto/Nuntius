@@ -226,6 +226,8 @@ func (a *App) Run(parent context.Context, args []string) error {
 		return a.printPath(result, parsed.json)
 	case "node":
 		return a.runNode(ctx, args[1:], parsed.json)
+	case "service":
+		return a.runService(ctx, args[1:], parsed.json)
 	case "history":
 		return a.runHistory(ctx, args[1:], parsed.json)
 	case "watch":
@@ -868,6 +870,7 @@ Usage:
   nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
   nuntius history [--limit 10] [--json]
   nuntius node add|rename|group|list|observe|export|import|compare|comparisons
+  nuntius service install|uninstall|start|stop|status [agent|hub] [--system]
   nuntius mcp
   nuntius version [--json]
 
@@ -893,6 +896,9 @@ Devices:
   node export --detail asks before adding addresses and host names.
   node import FILE and node compare A B work offline. Run nuntius node for all options.
 
+Services:
+  service install registers the agent or hub and starts nothing. service start turns it on.
+
 MCP:
   nuntius mcp starts a local stdio MCP server. It writes protocol data only to stdout.
 `, version.Version)
@@ -915,7 +921,7 @@ func Main() int {
 			return 1
 		}
 		fmt.Fprintln(os.Stderr, "error:", err)
-		return 1
+		return exitCode(err)
 	}
 	return 0
 }

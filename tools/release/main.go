@@ -16,6 +16,8 @@ const usage = `usage: go run ./tools/release <command> [options]
   build    -out DIR [-targets linux/amd64,...] [-allow-modified]
   deb      -dist DIR [-arch amd64,arm64]            needs dpkg-deb
   rpm      -dist DIR [-arch amd64,arm64]            needs rpmbuild
+  formula  -dist DIR -out DIR [-base-url URL]       Homebrew
+  winget   -dist DIR -out DIR [-base-url URL]       WinGet
   verify   -dist DIR [-allowed-signers FILE]
   sign     -dist DIR -key FILE
 
@@ -35,7 +37,7 @@ func run(args []string) error {
 	}
 	options := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	commands := map[string]func(*flag.FlagSet, []string) error{
-		"build": runBuild, "deb": runDeb, "rpm": runRPM, "verify": runVerify, "sign": runSign,
+		"build": runBuild, "deb": runDeb, "rpm": runRPM, "formula": runFormula, "winget": runWinget, "verify": runVerify, "sign": runSign,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
@@ -98,6 +100,43 @@ func runRPM(options *flag.FlagSet, args []string) error {
 		return err
 	}
 	return addPackages(dist, ".", arch, buildRPM)
+}
+
+// catalog writes files that name the archives of a verified release.
+func catalog(options *flag.FlagSet, args []string, render func(release.Release, string) (map[string]string, error)) error {
+	dist := options.String("dist", "dist", "directory with the release files")
+	out := options.String("out", "", "directory for the result")
+	base := options.String("base-url", "", "where the archives are, by default the GitHub release")
+	signers := options.String("allowed-signers", "", "OpenSSH allowed_signers file with trusted release keys")
+	if err := parse(options, args); err != nil {
+		return err
+	}
+	if *out == "" {
+		return errors.New("-out is required")
+	}
+	r, err := release.Open(*dist, *signers)
+	if err != nil {
+		return err
+	}
+	if err := r.Verify(); err != nil {
+		return err
+	}
+	files, err := render(r, *base)
+	if err != nil {
+		return err
+	}
+	return writeTexts(*out, files)
+}
+
+func runFormula(options *flag.FlagSet, args []string) error {
+	return catalog(options, args, func(r release.Release, base string) (map[string]string, error) {
+		text, err := homebrewFormula(r, base)
+		return map[string]string{"nuntius.rb": text}, err
+	})
+}
+
+func runWinget(options *flag.FlagSet, args []string) error {
+	return catalog(options, args, wingetManifests)
 }
 
 func runVerify(options *flag.FlagSet, args []string) error {

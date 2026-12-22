@@ -6,7 +6,8 @@ name=nuntius-upgrade
 trap 'docker rm -f $name > /dev/null' EXIT
 docker run -d --name $name --privileged -e container=docker --tmpfs /run --tmpfs /tmp -v "$PWD:/src:ro" fedora:latest \
   sh -c 'dnf -y -q install systemd util-linux && exec /usr/lib/systemd/systemd'
-for _ in $(seq 60); do
+# The container first downloads systemd, which can take minutes.
+for _ in $(seq 200); do
   state=$(docker exec $name systemctl is-system-running 2> /dev/null || true)
   case $state in running | degraded) break ;; esac
   sleep 3

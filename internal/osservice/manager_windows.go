@@ -134,6 +134,9 @@ func (windowsManager) Install(ctx context.Context, d Definition) (err error) {
 	if err != nil {
 		return err
 	}
+	if err := checkProgram(d.Executable); err != nil {
+		return err
+	}
 	manager, err := call("open the service manager", openSCManager, 0, 0, scmConnect|scmCreateService)
 	if err != nil {
 		return err
@@ -167,7 +170,31 @@ func (windowsManager) Install(ctx context.Context, d Definition) (err error) {
 	if err := setEnvironment(service); err != nil {
 		return err
 	}
-	return protectHome(ctx, d.Home, service.Account)
+	others, err := otherAccounts(d.Role)
+	if err != nil {
+		return err
+	}
+	return protectHome(ctx, d.Home, append(others, service.Account)...)
+}
+
+// otherAccounts lists the accounts of the registered services except role.
+func otherAccounts(role string) ([]string, error) {
+	var accounts []string
+	for _, other := range Roles {
+		if other == role {
+			continue
+		}
+		handle, err := open(other, serviceQueryStatus)
+		if errors.Is(err, errorServiceMissing) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		closeHandle(handle)
+		accounts = append(accounts, windowsAccount(other))
+	}
+	return accounts, nil
 }
 
 func configure(handle uintptr, service WindowsService) error {
@@ -224,27 +251,6 @@ func setEnvironment(service WindowsService) error {
 	return nil
 }
 
-// protectHome lets only administrators and the service account read device keys.
-// ProgramData would otherwise let every local user read them. It also lets
-// every user create folders, so an existing one gets a new owner.
-func protectHome(ctx context.Context, home, account string) error {
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return err
-	}
-	if info, err := os.Lstat(home); err != nil {
-		return err
-	} else if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-		return fmt.Errorf("%s is a link, not a folder", home)
-	}
-	icacls := filepath.Join(os.Getenv("SystemRoot"), "System32", "icacls.exe")
-	if _, err := runCommand(ctx, icacls, home, "/setowner", "*S-1-5-32-544", "/T", "/C", "/Q"); err != nil {
-		return err
-	}
-	_, err := runCommand(ctx, icacls, home, "/inheritance:r",
-		"/grant:r", "*S-1-5-18:(OI)(CI)F", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "/grant:r", account+":(OI)(CI)M")
-	return err
-}
-
 func (m windowsManager) Uninstall(ctx context.Context, role string) error {
 	if err := m.Stop(ctx, role); err != nil {
 		return err
@@ -254,8 +260,21 @@ func (m windowsManager) Uninstall(ctx context.Context, role string) error {
 		return err
 	}
 	defer closeHandle(handle)
-	_, err = call("remove the service", deleteService, handle)
-	return err
+	if _, err = call("remove the service", deleteService, handle); err != nil {
+		return err
+	}
+	home := SystemHome()
+	if _, err := os.Lstat(home); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	others, err := otherAccounts(role)
+	if err == nil {
+		err = protectHome(ctx, home, others...)
+	}
+	if err != nil {
+		return fmt.Errorf("the %s service is removed, but its account keeps its rights in the state directory: %w", role, err)
+	}
+	return nil
 }
 
 func setStartType(handle uintptr, kind uintptr) error {

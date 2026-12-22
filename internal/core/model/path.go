@@ -64,13 +64,14 @@ type PingResult struct {
 	Sent       int           `json:"sent"`
 	Received   int           `json:"received"`
 	// Unparsed samples count in Sent but not in LossPercent.
-	Unparsed    int          `json:"unparsed,omitempty"`
-	LossPercent float64      `json:"loss_percent"`
-	MinMS       float64      `json:"min_ms,omitempty"`
-	AvgMS       float64      `json:"avg_ms,omitempty"`
-	MaxMS       float64      `json:"max_ms,omitempty"`
-	JitterMS    float64      `json:"jitter_ms,omitempty"`
-	Samples     []PingSample `json:"samples"`
+	Unparsed    int           `json:"unparsed,omitempty"`
+	LossPercent float64       `json:"loss_percent"`
+	MinMS       float64       `json:"min_ms,omitempty"`
+	AvgMS       float64       `json:"avg_ms,omitempty"`
+	MaxMS       float64       `json:"max_ms,omitempty"`
+	JitterMS    float64       `json:"jitter_ms,omitempty"`
+	Stats       *QualityStats `json:"stats,omitempty"`
+	Samples     []PingSample  `json:"samples"`
 	// Incomplete is set when the time limit ended the measurement early.
 	Incomplete bool `json:"incomplete,omitempty"`
 }
@@ -113,4 +114,24 @@ type PathReport struct {
 	Ping       *PingResult  `json:"ping,omitempty"`
 	Trace      *TraceResult `json:"trace,omitempty"`
 	Warnings   []string     `json:"warnings,omitempty"`
+}
+
+// Statistic is a summary value with the number of valid samples behind it.
+// Value is absent when there are too few, and Reason then says so.
+type Statistic struct {
+	Value   *float64 `json:"value,omitempty"`
+	Samples int      `json:"samples"`
+	Reason  string   `json:"reason,omitempty"`
+}
+
+// QualityStats summarizes a series of round trips. All values are milliseconds
+// except LossPercent.
+type QualityStats struct {
+	LossPercent Statistic `json:"loss_percent"`
+	JitterMS    Statistic `json:"jitter_ms"`
+	MedianMS    Statistic `json:"median_ms"`
+	P95MS       Statistic `json:"p95_ms"`
+	// BelowResolution counts samples that the tool only reported as "less than".
+	// Their midpoint is used above.
+	BelowResolution int `json:"below_resolution,omitempty"`
 }

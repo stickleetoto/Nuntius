@@ -103,3 +103,22 @@ func (a *App) printTraceNotes(t model.TraceResult) {
 		fmt.Fprintln(a.out, "Stopped early: the time limit was reached.")
 	}
 }
+
+func (a *App) printStats(stats *model.QualityStats) {
+	if stats == nil {
+		return
+	}
+	for _, line := range []struct {
+		name string
+		s    model.Statistic
+	}{{"median", stats.MedianMS}, {"p95", stats.P95MS}} {
+		if line.s.Value == nil {
+			fmt.Fprintf(a.out, "%-6s not available: %s, got %d\n", line.name, line.s.Reason, line.s.Samples)
+			continue
+		}
+		fmt.Fprintf(a.out, "%-6s %.2fms from %d samples\n", line.name, *line.s.Value, line.s.Samples)
+	}
+	if stats.BelowResolution > 0 {
+		fmt.Fprintf(a.out, "%d samples were only reported as less than a bound. Half of the bound is used for them.\n", stats.BelowResolution)
+	}
+}

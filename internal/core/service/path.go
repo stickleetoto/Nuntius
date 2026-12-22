@@ -48,6 +48,7 @@ func (s PathService) ping(ctx context.Context, started time.Time, target string,
 		timeout = DefaultProbeTimeout
 	}
 	result, err := s.Probe.Ping(ctx, address, count, timeout)
+	result.Stats = pingStats(result.Samples)
 	result.Target, result.ResolvedIP, result.Family = target, address.String(), FamilyOf(address)
 	result.StartedAt, result.DurationMS = started.UTC(), time.Since(started).Milliseconds()
 	return result, err

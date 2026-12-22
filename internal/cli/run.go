@@ -679,6 +679,7 @@ func (a *App) printPing(p model.PingResult, jsonMode bool) error {
 	if p.Received > 0 {
 		fmt.Fprintf(a.out, "RTT  min %.2fms  avg %.2fms  max %.2fms  jitter %.2fms\n", p.MinMS, p.AvgMS, p.MaxMS, p.JitterMS)
 	}
+	a.printStats(p.Stats)
 	return nil
 }
 

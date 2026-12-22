@@ -114,3 +114,23 @@ func TestAuditNewestFirstAcrossRotation(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 }
+
+func TestAuditSurvivesTornLine(t *testing.T) {
+	s := New(t.TempDir())
+	if err := s.AppendAudit(ctx, model.AuditEntry{Action: "before"}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(s.path("audit.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"action":"torn`)
+	f.Close()
+	if err := s.AppendAudit(ctx, model.AuditEntry{Action: "after"}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := s.Audit(ctx, 10)
+	if err != nil || len(entries) != 2 || entries[0].Action != "after" {
+		t.Fatal(entries, err)
+	}
+}

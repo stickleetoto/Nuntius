@@ -43,9 +43,16 @@ func (s *Store) AppendAudit(ctx context.Context, entry model.AuditEntry) error {
 			}
 		}
 	}
-	f, err := os.OpenFile(s.path(auditFile(0)), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(s.path(auditFile(0)), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
+	}
+	if info, err := f.Stat(); err == nil && info.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, info.Size()-1); err == nil && last[0] != '\n' {
+			// End a line that a power loss cut off, so it cannot swallow this one.
+			line = append([]byte{'\n'}, line...)
+		}
 	}
 	_, err = f.Write(append(line, '\n'))
 	if err == nil {

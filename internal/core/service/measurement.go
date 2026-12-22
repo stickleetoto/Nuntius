@@ -18,8 +18,10 @@ const (
 	MeasurementIDPrefix = "msr"
 
 	maxMeasurementBytes = 32 << 10
-	maxMeasuredChecks   = 32
-	maxMeasuredValues   = 128
+
+	// What one check can produce at most.
+	maxMeasuredDNS   = maxResolvers * 2
+	maxMeasuredPings = DefaultPingCount
 )
 
 // BuildMeasurement copies the fields that may leave the device. New fields of a
@@ -86,7 +88,7 @@ func DecodeMeasurement(data []byte) (model.Measurement, error) {
 		return m, errors.New("measurement has no valid time")
 	case m.Family != "" && m.Family != model.IPv4 && m.Family != model.IPv6:
 		return m, errors.New("measurement has an unknown address family")
-	case len(m.Checks) == 0 || len(m.Checks) > maxMeasuredChecks:
+	case len(m.Checks) == 0 || len(m.Checks) > maxTargetChecks:
 		return m, errors.New("measurement has too few or too many checks")
 	}
 	if err := validLabel("target", m.Target); err != nil {
@@ -98,9 +100,12 @@ func DecodeMeasurement(data []byte) (model.Measurement, error) {
 	if _, err := ValidateHost(m.Host); err != nil {
 		return m, errors.New("measurement has an invalid host")
 	}
-	for _, check := range m.Checks {
+	for i, check := range m.Checks {
 		if err := validMeasuredCheck(check); err != nil {
 			return m, err
+		}
+		if slices.ContainsFunc(m.Checks[:i], func(earlier model.MeasuredCheck) bool { return earlier.Check == check.Check }) {
+			return m, errors.New("measurement repeats a check")
 		}
 	}
 	return m, nil
@@ -131,14 +136,14 @@ func validMeasuredCheck(c model.MeasuredCheck) error {
 	}
 	if c.Ping != nil {
 		values = append(values, c.Ping.RTTMS...)
-		if c.Ping.Lost < 0 || c.Ping.Lost > maxMeasuredValues {
+		if c.Ping.Lost < 0 || c.Ping.Lost > maxMeasuredPings || len(c.Ping.RTTMS)+c.Ping.Lost > maxMeasuredPings {
 			return errors.New("measurement has an invalid count")
 		}
 	}
 	if t := c.Trace; t != nil && (t.Hops < 0 || t.Hops > 255 || t.Silent < 0 || t.Silent > t.Hops) {
 		return errors.New("measurement has an invalid count")
 	}
-	if len(values) > maxMeasuredValues || slices.ContainsFunc(values, func(v float64) bool { return v < 0 || math.IsNaN(v) || v > float64(time.Hour/time.Millisecond) }) {
+	if len(c.DNS) > maxMeasuredDNS || slices.ContainsFunc(values, func(v float64) bool { return v < 0 || math.IsNaN(v) || v > float64(time.Hour/time.Millisecond) }) {
 		return errors.New("measurement has invalid times")
 	}
 	return nil

@@ -195,3 +195,30 @@ func TestTotalLossIsShown(t *testing.T) {
 		t.Errorf("reason %s with %d and %d probes", m.Reason, m.A.Used, m.B.Used)
 	}
 }
+
+// One result may not hold thousands of values.
+func TestMeasurementRefusesRepeatedChecks(t *testing.T) {
+	m := BuildMeasurement(NewID(NodeIDPrefix), checkReport(measuredFrom, 5))
+	m.Checks = nil
+	for range maxTargetChecks {
+		m.Checks = append(m.Checks, model.MeasuredCheck{Check: "ping", Status: model.CheckPass, Ping: &model.MeasuredPing{RTTMS: make([]float64, maxMeasuredPings)}})
+	}
+	data, _ := json.Marshal(m)
+	if _, err := DecodeMeasurement(data); err == nil {
+		t.Errorf("accepted %d values in %d bytes", maxTargetChecks*maxMeasuredPings, len(data))
+	}
+}
+
+// What a device builds must always be accepted, or results are lost.
+func TestEveryReasonAndOutcomeRoundTrips(t *testing.T) {
+	for _, reason := range measuredReasons {
+		for _, outcome := range measuredOutcomes {
+			r := checkReport(measuredFrom, 5)
+			r.Checks[0].Reason, r.Checks[0].DNS.Resolvers[0].Answers[0].Outcome = reason, outcome
+			data, _ := json.Marshal(BuildMeasurement(NewID(NodeIDPrefix), r))
+			if _, err := DecodeMeasurement(data); err != nil {
+				t.Errorf("%s %s: %v", reason, outcome, err)
+			}
+		}
+	}
+}

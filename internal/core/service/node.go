@@ -135,6 +135,21 @@ func (s NodeService) Resolve(ctx context.Context, ref string) (model.Node, error
 	return nodes[i], nil
 }
 
+// Latest returns the newest stored observation of a registered device without
+// the fields that need consent.
+func (s NodeService) Latest(ctx context.Context, ref string) (model.Node, *model.Observation, error) {
+	node, err := s.Resolve(ctx, ref)
+	if err != nil {
+		return model.Node{}, nil, err
+	}
+	latest, err := s.Observations.Observations(ctx, node.ID, 1)
+	if err != nil || len(latest) == 0 {
+		return node, nil, err
+	}
+	latest[0].Detail, latest[0].Extended = model.DetailBasic, nil
+	return node, &latest[0], nil
+}
+
 // List returns registered devices ordered by group and alias.
 func (s NodeService) List(ctx context.Context) ([]model.NodeSummary, error) {
 	nodes, err := s.Storage.Nodes(ctx)

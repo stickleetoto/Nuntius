@@ -49,10 +49,11 @@ SystemCallErrorNumber=EPERM
 
 // systemRights keeps the two roles apart although they share an account. Debian
 // and Ubuntu let ping run only with CAP_NET_RAW, which the approved checks of
-// the agent need. Without packet sockets it does not allow capturing traffic.
+// the agent need. Without packet sockets it does not allow capturing traffic. A path that is
+// missing at the start would stay visible later, so StateDirectory creates both.
 var systemRights = map[string]string{
-	Agent: "CapabilityBoundingSet=CAP_NET_RAW\nAmbientCapabilities=CAP_NET_RAW\nInaccessiblePaths=-" + linuxHome + "/hub\n",
-	Hub:   "CapabilityBoundingSet=\nAmbientCapabilities=\nInaccessiblePaths=-" + linuxHome + "/agent\n",
+	Agent: "CapabilityBoundingSet=CAP_NET_RAW\nAmbientCapabilities=CAP_NET_RAW\nInaccessiblePaths=" + linuxHome + "/hub\n",
+	Hub:   "CapabilityBoundingSet=\nAmbientCapabilities=\nInaccessiblePaths=" + linuxHome + "/agent\n",
 }
 
 // SystemdUnit renders the unit file of a service.
@@ -86,7 +87,7 @@ func SystemdUnit(d Definition) (string, error) {
 	fmt.Fprintf(&b, "ExecStart=\"%s\" %s\n", escape(d.Executable), strings.Join(d.arguments(), " "))
 	fmt.Fprintf(&b, "Environment=\"NUNTIUS_HOME=%s\"\n", escape(d.Home))
 	if d.System {
-		fmt.Fprintf(&b, "EnvironmentFile=-/etc/nuntius/nuntius.env\nUser=%s\nGroup=%s\nStateDirectory=nuntius\nStateDirectoryMode=0700\n", LinuxAccount, LinuxAccount)
+		fmt.Fprintf(&b, "EnvironmentFile=-/etc/nuntius/nuntius.env\nUser=%s\nGroup=%s\nStateDirectory=nuntius nuntius/agent nuntius/hub\nStateDirectoryMode=0700\n", LinuxAccount, LinuxAccount)
 	}
 	fmt.Fprintf(&b, "Restart=on-failure\nRestartSec=30\nRestartPreventExitStatus=%d\nTimeoutStopSec=30\nUMask=0077\n%s", ExitRefused, userHardening)
 	target := "default.target"

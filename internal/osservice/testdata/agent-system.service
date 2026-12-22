@@ -12,7 +12,7 @@ Environment="NUNTIUS_HOME=/var/lib/nuntius"
 EnvironmentFile=-/etc/nuntius/nuntius.env
 User=nuntius
 Group=nuntius
-StateDirectory=nuntius
+StateDirectory=nuntius nuntius/agent nuntius/hub
 StateDirectoryMode=0700
 Restart=on-failure
 RestartSec=30
@@ -28,7 +28,7 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 SystemCallArchitectures=native
 CapabilityBoundingSet=CAP_NET_RAW
 AmbientCapabilities=CAP_NET_RAW
-InaccessiblePaths=-/var/lib/nuntius/hub
+InaccessiblePaths=/var/lib/nuntius/hub
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

@@ -90,3 +90,22 @@ func TestServeEndsWithItsContext(t *testing.T) {
 		t.Fatal("the server did not stop")
 	}
 }
+
+// A script may close its input and wait, but many slow requests must not keep a
+// server alive for long after its client is gone.
+func TestWorkAfterEndOfInputIsBounded(t *testing.T) {
+	serve := func(requests int, afterInput time.Duration) (string, time.Duration, error) {
+		server := New(Dependencies{Path: service.PathService{Probe: blockingProbe{&recordingProbe{}, make(chan struct{}, 20)}}, Timeout: 100 * time.Millisecond})
+		server.afterInput = afterInput
+		var out strings.Builder
+		started := time.Now()
+		err := server.Serve(context.Background(), strings.NewReader(strings.Repeat(pingRequest("1"), requests)), &out)
+		return out.String(), time.Since(started), err
+	}
+	if out, _, err := serve(2, time.Minute); err != nil || strings.Count(out, "\n") != 2 {
+		t.Errorf("%v %s", err, out)
+	}
+	if _, took, err := serve(30, 300*time.Millisecond); err == nil || took > 2*time.Second {
+		t.Errorf("%v after %s", err, took)
+	}
+}

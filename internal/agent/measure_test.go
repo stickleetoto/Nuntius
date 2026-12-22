@@ -54,10 +54,40 @@ func TestEstimateClockContainsTheOffset(t *testing.T) {
 	}
 }
 
-// Slow targets do not hold up observations or reports, a round does not overlap
-// the next one, and a round is followed by a pause of the same length.
+// All check slots can be busy with other programs. Observing and reporting must
+// go on meanwhile, or the hub shows a healthy device as offline.
+func TestBlockedCheckDoesNotStopReports(t *testing.T) {
+	var reports atomic.Int32
+	d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, r *http.Request) {
+		var request hubapi.ReportRequest
+		json.NewDecoder(r.Body).Decode(&request)
+		reply := hubapi.ReportResponse{Protocol: hubapi.Protocol, Results: []hubapi.ReportResult{}}
+		for range request.Observations {
+			reports.Add(1)
+			reply.Results = append(reply.Results, hubapi.ReportResult{Status: hubapi.Stored})
+		}
+		answer(w, http.StatusOK, reply)
+	})
+	d.agent.Checks = []string{"nas"}
+	d.agent.Check = func(ctx context.Context, _ string) (model.CheckReport, error) {
+		<-ctx.Done() // as CheckService.Run while it waits for a slot
+		return model.CheckReport{}, ctx.Err()
+	}
+	limited, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	if err := d.agent.Run(limited, 200*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if n := reports.Load(); n < 5 {
+		t.Errorf("%d reports in 4 s at an interval of 200 ms", n)
+	}
+}
+
+// Slow targets do not hold up observations or reports, checks do not overlap,
+// and a round is followed by a pause of the same length.
 func TestSlowChecksDoNotHoldUpReports(t *testing.T) {
-	var observations, results atomic.Int32
+	const length, interval, total = 250 * time.Millisecond, 100 * time.Millisecond, 4 * time.Second
+	var observations, results, running atomic.Int32
 	d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, r *http.Request) {
 		var request hubapi.ReportRequest
 		json.NewDecoder(r.Body).Decode(&request)
@@ -72,52 +102,48 @@ func TestSlowChecksDoNotHoldUpReports(t *testing.T) {
 		}
 		answer(w, http.StatusOK, reply)
 	})
-	start := time.Now()
-	now := start
-	var checks []time.Duration
+	var starts, ends []time.Time // written by one check at a time
 	d.agent.Checks = []string{"one", "two", "gone"}
-	d.agent.Check = func(_ context.Context, name string) (model.CheckReport, error) {
-		checks = append(checks, now.Sub(start))
-		now = now.Add(80 * time.Second)
+	d.agent.Check = func(ctx context.Context, name string) (model.CheckReport, error) {
+		if running.Add(1) != 1 {
+			t.Error("two checks at the same time")
+		}
+		defer running.Add(-1)
+		starts = append(starts, time.Now())
+		err := sleep(ctx, length)
+		if err != nil {
+			return model.CheckReport{}, err
+		}
+		ends = append(ends, time.Now())
 		if name == "gone" {
 			return model.CheckReport{}, errors.New("no such target")
 		}
-		return model.CheckReport{Profile: name, Host: "192.0.2.1", StartedAt: now, Checks: []model.ProfileCheck{}}, nil
+		return model.CheckReport{Profile: name, Host: "192.0.2.1", StartedAt: time.Now(), Checks: []model.ProfileCheck{}}, nil
 	}
-	var captures []time.Duration
-	capture := d.agent.Capture
-	d.agent.Capture = func(ctx context.Context) (model.Observation, error) {
-		captures = append(captures, now.Sub(start))
-		return capture(ctx)
-	}
-	d.agent.clock = func() time.Time { return now }
-	d.agent.sleep = func(_ context.Context, wait time.Duration) error {
-		if now = now.Add(wait); now.Sub(start) > 20*time.Minute {
-			return context.Canceled
-		}
-		return nil
-	}
-	if err := d.agent.Run(ctx, time.Minute); err != nil {
+	limited, cancel := context.WithTimeout(ctx, total)
+	defer cancel()
+	if err := d.agent.Run(limited, interval); err != nil {
 		t.Fatal(err)
 	}
-	for i := 1; i < len(captures); i++ {
-		if gap := captures[i] - captures[i-1]; gap > 2*time.Minute {
-			t.Errorf("no observation for %s", gap)
-		}
+	if running.Load() != 0 {
+		t.Error("the agent ended before its check")
 	}
-	if len(checks) < 6 || len(checks)%3 != 0 {
-		t.Fatal(checks)
+	if n := int(observations.Load()); n < int(total/interval)/3 {
+		t.Errorf("only %d observations reached the hub", n)
 	}
-	for i := 3; i < len(checks); i += 3 {
-		if pause := checks[i] - checks[i-1] - 80*time.Second; pause < 4*time.Minute {
+	if len(ends) < 6 {
+		t.Fatalf("only %d checks", len(ends))
+	}
+	for i := 3; i < len(starts); i += 3 {
+		if pause := starts[i].Sub(ends[i-1]); pause < 3*length {
 			t.Errorf("only %s between two rounds", pause)
 		}
+	}
+	if n := int(results.Load()); n < 4 {
+		t.Errorf("only %d results reached the hub", n)
 	}
 	status, err := d.agent.Store.Status(ctx)
 	if err != nil || !strings.Contains(status.LastError, `check of "gone"`) {
 		t.Fatalf("%v %+v", err, status)
-	}
-	if int(observations.Load()) < len(captures)-1 || int(results.Load()) != len(checks)*2/3 {
-		t.Fatalf("hub has %d of %d observations and %d results of %d checks", observations.Load(), len(captures), results.Load(), len(checks))
 	}
 }

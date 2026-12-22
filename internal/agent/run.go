@@ -119,7 +119,7 @@ func (a *Agent) Once(ctx context.Context, interval time.Duration) error {
 	defer release()
 	captured := a.capture(ctx)
 	for _, name := range a.Checks {
-		captured = errors.Join(captured, a.measure(ctx, name))
+		captured = errors.Join(captured, a.save(ctx, a.startCheck(ctx, name)))
 	}
 	for {
 		more, sent := a.deliver(ctx)
@@ -140,6 +140,14 @@ func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
 		return err
 	}
 	defer release()
+	var check *runningCheck
+	ctx, stop := context.WithCancel(ctx)
+	defer func() {
+		stop()
+		if check != nil {
+			<-check.done // no probe may outlive the agent
+		}
+	}()
 	// Devices that start together, for example after a power failure, spread out.
 	if err := a.sleep(ctx, rand.N(min(interval, maxStartDelay))); err != nil {
 		return nil
@@ -151,6 +159,15 @@ func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
 	round := checkRound{next: len(a.Checks)}
 	failures := 0
 	for {
+		if check != nil && check.over() {
+			round.add(a.save(ctx, check))
+			if check = nil; round.next == len(a.Checks) {
+				round.finish(a.clock())
+				if sent == nil {
+					nextSend = a.clock()
+				}
+			}
+		}
 		now := a.clock()
 		if !now.Before(nextCapture) {
 			captured = a.capture(ctx)
@@ -174,29 +191,23 @@ func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		a.finish(errors.Join(captured, sent, errors.Join(round.failed...)))
+		a.finish(errors.Join(captured, sent, round.last))
 		var refused *RefusedError
 		if errors.As(sent, &refused) {
 			return refused
 		}
-		if round.next < len(a.Checks) {
-			// One check between two turns of the loop, so slow targets do not
-			// hold up observations and reports.
-			round.add(a.measure(ctx, a.Checks[round.next]))
-			if round.next == len(a.Checks) {
-				round.finish(a.clock())
-				a.finish(errors.Join(captured, sent, errors.Join(round.failed...)))
-				if sent == nil {
-					nextSend = a.clock()
-				}
-			}
-			continue
+		waiting := ctx
+		if check == nil && round.next < len(a.Checks) {
+			check = a.startCheck(ctx, a.Checks[round.next])
+		}
+		if check != nil {
+			waiting = check.finished
 		}
 		wake := nextCapture
 		if nextSend.Before(wake) {
 			wake = nextSend
 		}
-		if a.sleep(ctx, wake.Sub(a.clock())) != nil {
+		if a.sleep(waiting, wake.Sub(a.clock())) != nil && (check == nil || !check.over() || ctx.Err() != nil) {
 			return nil
 		}
 	}

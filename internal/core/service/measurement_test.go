@@ -191,6 +191,24 @@ func TestDNSComparedAcrossAddressFamilies(t *testing.T) {
 	}
 }
 
+// A measured in the first and last minutes and B only in the middle.
+func TestInterleavedBurstsAreNotCompared(t *testing.T) {
+	points := func(rtt float64, bursts ...[2]int) (out []model.SeriesPoint) {
+		for _, b := range bursts {
+			for i := range b[1] {
+				out = append(out, model.SeriesPoint{At: measuredFrom.Add(time.Duration(b[0])*time.Minute + time.Duration(i)*time.Second), RTTMS: &rtt})
+			}
+		}
+		return out
+	}
+	zero := time.Duration(0)
+	got := CompareSeries(model.DeviceSeries{NodeID: "a", ClockError: &zero, Points: points(10, [2]int{0, 20}, [2]int{120, 20})},
+		model.DeviceSeries{NodeID: "b", ClockError: &zero, Points: points(50, [2]int{0, 1}, [2]int{60, 40}, [2]int{121, 1})})
+	if got.Comparable {
+		t.Errorf("compared %d and %d samples, although all but one sample of b are about an hour from any sample of a: %+v", got.A.Used, got.B.Used, *got.Difference)
+	}
+}
+
 // Total loss on one device is the clearest difference there is.
 func TestTotalLossIsShown(t *testing.T) {
 	ping := func(m model.MeasuredPing) func(int) []model.MeasuredCheck {

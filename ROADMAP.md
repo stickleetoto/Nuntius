@@ -51,12 +51,17 @@
 
 ## v0.5 — Environment intelligence
 
-- [ ] Wi-Fi SSID/BSSID/link detail where safely available
-- [ ] proxy/VPN detection
-- [ ] MTU/link-speed/DHCP detail
-- [ ] firewall visibility (read-only)
-- [ ] stronger IPv6 parity
-- [ ] recent change-history persistence
+- [x] Wi-Fi link detail with opt-in identifiers where available
+- [x] Proxy variable names and potential VPN interfaces
+- [x] MTU, link rates and IPv4 DHCP indicators
+- [x] Read-only firewall provider visibility
+- [x] Dual-stack route collection and family-aware diagnosis
+- [x] Opt-in recent change history and read-only MCP access
+
+## v0.5.x follow-up
+
+- [ ] Verify native Windows and macOS outputs on physical Wi-Fi devices
+- [ ] Expand localized WLAN parsing and test restricted OS location permissions
 
 ## v0.6+ — Packaging and distributed observation
 

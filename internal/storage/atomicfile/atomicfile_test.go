@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -130,5 +131,19 @@ func TestRemoveWaitsForReader(t *testing.T) {
 	time.AfterFunc(100*time.Millisecond, func() { f.Close() })
 	if err := Remove(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLongestFileNameWorks(t *testing.T) {
+	dir := t.TempDir()
+	for _, publish := range []func(string, []byte, os.FileMode) error{Write, Create} {
+		name := strings.Repeat("n", 250) + ".json"
+		if err := publish(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		onlyFile(t, dir, name)
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

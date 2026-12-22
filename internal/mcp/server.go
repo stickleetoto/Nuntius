@@ -251,7 +251,11 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 		if timeoutMS < 100 || timeoutMS > 30000 {
 			return nil, errors.New("argument \"probe_timeout_ms\" must be between 100 and 30000")
 		}
-		value, err = s.deps.Path.Ping(ctx, target, count, time.Duration(timeoutMS)*time.Millisecond)
+		path, argErr := s.pathFor(call.Arguments)
+		if argErr != nil {
+			return nil, argErr
+		}
+		value, err = path.Ping(ctx, target, count, time.Duration(timeoutMS)*time.Millisecond)
 	case "nuntius_trace":
 		target, argErr := stringArg(call.Arguments, "target")
 		if argErr != nil {
@@ -271,7 +275,11 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 		if timeoutMS < 100 || timeoutMS > 30000 {
 			return nil, errors.New("argument \"probe_timeout_ms\" must be between 100 and 30000")
 		}
-		value, err = s.deps.Path.Trace(ctx, target, maxHops, time.Duration(timeoutMS)*time.Millisecond)
+		path, argErr := s.pathFor(call.Arguments)
+		if argErr != nil {
+			return nil, argErr
+		}
+		value, err = path.Trace(ctx, target, maxHops, time.Duration(timeoutMS)*time.Millisecond)
 	case "nuntius_path":
 		target, argErr := stringArg(call.Arguments, "target")
 		if argErr != nil {
@@ -298,7 +306,11 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 		if timeoutMS < 100 || timeoutMS > 30000 {
 			return nil, errors.New("argument \"probe_timeout_ms\" must be between 100 and 30000")
 		}
-		value, err = s.deps.Path.Inspect(ctx, target, count, maxHops, time.Duration(timeoutMS)*time.Millisecond)
+		path, argErr := s.pathFor(call.Arguments)
+		if argErr != nil {
+			return nil, argErr
+		}
+		value, err = path.Inspect(ctx, target, count, maxHops, time.Duration(timeoutMS)*time.Millisecond)
 	case "nuntius_watch_once":
 		intervalMS, argErr := optionalIntArg(call.Arguments, "interval_ms", int(service.DefaultWatchInterval/time.Millisecond))
 		if argErr != nil {
@@ -359,17 +371,20 @@ func toolDefinitions() []map[string]any {
 			"target":           map[string]any{"type": "string", "description": "Host or IP address"},
 			"count":            map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Echo probes (default 4)"},
 			"probe_timeout_ms": map[string]any{"type": "integer", "minimum": 100, "maximum": 30000, "description": "Timeout for each probe in milliseconds (default 2000)"},
+			"family":           familySchema,
 		}, []string{"target"})},
 		{"name": "nuntius_trace", "description": "Trace the network hop path to a host using the platform traceroute facility.", "inputSchema": objectSchema(map[string]any{
 			"target":           map[string]any{"type": "string", "description": "Host or IP address"},
 			"max_hops":         map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "Maximum hop count (default 20)"},
 			"probe_timeout_ms": map[string]any{"type": "integer", "minimum": 100, "maximum": 30000, "description": "Per-hop timeout in milliseconds (default 2000)"},
+			"family":           familySchema,
 		}, []string{"target"})},
 		{"name": "nuntius_path", "description": "Combine packet-loss/jitter measurement and hop tracing into one path-quality report.", "inputSchema": objectSchema(map[string]any{
 			"target":           map[string]any{"type": "string", "description": "Host or IP address"},
 			"count":            map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Echo probes (default 4)"},
 			"max_hops":         map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "Maximum hop count (default 20)"},
 			"probe_timeout_ms": map[string]any{"type": "integer", "minimum": 100, "maximum": 30000, "description": "Probe timeout in milliseconds (default 2000)"},
+			"family":           familySchema,
 		}, []string{"target"})},
 		{"name": "nuntius_watch_once", "description": "Capture network state twice and return changes observed across a short interval.", "inputSchema": objectSchema(map[string]any{
 			"interval_ms": map[string]any{"type": "integer", "minimum": 500, "maximum": 10000, "description": "Observation interval in milliseconds (default 2000)"},

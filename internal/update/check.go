@@ -172,6 +172,18 @@ func (u Updater) checkInstallation(p *plan) error {
 	if p.installed, err = sumFile(u.Executable); err != nil {
 		return err
 	}
+	open, err := u.openJournal()
+	switch {
+	case err != nil:
+		return err
+	case open == nil:
+	case p.installed != "" && p.installed != open.SHA256 && p.installed != open.Installed:
+		p.note("%s. Another program was installed since then, so check the services yourself", open)
+	case open.Home != u.Home:
+		p.problem("%v", u.otherHome(*open))
+	default:
+		p.problem("%s. Finish it first: nuntius update rollback", open)
+	}
 	// Whoever can change the directory of the backup could choose the program
 	// that a later rollback installs. On Windows the backup has its own rights.
 	if elevated() && u.OS != "windows" {
@@ -180,6 +192,10 @@ func (u Updater) checkInstallation(p *plan) error {
 		}
 	}
 	return nil
+}
+
+func (u Updater) otherHome(j journal) error {
+	return fmt.Errorf("%s. It used the state directory %s: run nuntius update rollback as the same user", j, j.Home)
 }
 
 func (p *plan) note(format string, args ...any) {

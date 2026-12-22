@@ -14,7 +14,6 @@ import (
 
 	"nuntius/internal/osservice"
 	"nuntius/internal/release"
-	"nuntius/internal/storage/filelock"
 )
 
 const (
@@ -45,6 +44,14 @@ func (u Updater) Apply(ctx context.Context, source string, opts Options) (Report
 	if len(p.Problems) > 0 {
 		return p.Report, ProblemsError(p.Problems)
 	}
+	unlock, err := u.lockProgram(ctx)
+	if err != nil {
+		return p.Report, err
+	}
+	defer unlock()
+	if now, err := sumFile(u.Executable); err != nil || now != p.installed {
+		return p.Report, errors.Join(errors.New("nothing was changed, because another update replaced the program meanwhile"), err)
+	}
 	staged, err := u.stage(p.program)
 	if err != nil {
 		return p.Report, fmt.Errorf("prepare the new program: %w", err)
@@ -64,8 +71,12 @@ func (u Updater) install(ctx context.Context, p plan, staged string) error {
 			running = append(running, service)
 		}
 	}
+	err := u.writeJournal(journal{From: p.From, To: p.To, SHA256: p.installed, Installed: release.Sum(p.program), Services: recorded(running)})
+	if err != nil {
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
 	resume := func(cause error, stopped []Service) error {
-		return errors.Join(cause, u.startAll(ctx, stopped))
+		return errors.Join(cause, u.startAll(ctx, stopped), u.closeJournal())
 	}
 	for i, service := range running {
 		u.log("Stopping %s", service)
@@ -91,28 +102,48 @@ func (u Updater) install(ctx context.Context, p plan, staged string) error {
 			return fmt.Errorf("%w; version %s is back in place and running", failure, p.From)
 		}
 	}
-	return nil
+	return u.closeJournal()
 }
 
-// Rollback returns to the version before the latest update. restoreAll
-// brings back every setting from that time instead of only missing, damaged and
-// unreadable ones.
+// Rollback returns to the version before the latest update and also finishes
+// what an interruption left. restoreAll brings back every setting from that
+// time instead of only missing, damaged and unreadable ones.
 func (u Updater) Rollback(ctx context.Context, restoreAll bool) (from, to string, err error) {
 	release, err := u.lock(ctx)
 	if err != nil {
 		return "", "", err
 	}
 	defer release()
-	saved, err := u.loadBackup()
+	saved, noBackup := u.loadBackup()
+	if noBackup != nil && !errors.Is(noBackup, ErrNoBackup) {
+		return "", "", noBackup
+	}
+	if noBackup == nil {
+		// The saved program itself can run this when the installed one is broken.
+		if sameFile(u.Executable, filepath.Join(saved.dir, saved.Program)) {
+			u.Executable = saved.Executable
+		}
+		if !sameFile(u.Executable, saved.Executable) {
+			return "", "", fmt.Errorf("the backup in %s belongs to %s, not to this program", saved.dir, saved.Executable)
+		}
+	}
+	open, err := u.openJournal()
 	if err != nil {
 		return "", "", err
 	}
-	// The saved program itself can run this when the installed one is broken.
-	if sameFile(u.Executable, filepath.Join(saved.dir, saved.Program)) {
-		u.Executable = saved.Executable
+	if open == nil && noBackup != nil {
+		return "", "", noBackup
 	}
-	if !sameFile(u.Executable, saved.Executable) {
-		return "", "", fmt.Errorf("the backup in %s belongs to %s, not to this program", saved.dir, saved.Executable)
+	unlock, err := u.lockProgram(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	defer unlock()
+	if open, err = u.openJournal(); err != nil {
+		return "", "", err
+	}
+	if open != nil && open.Home != u.Home {
+		return "", "", u.otherHome(*open)
 	}
 	installed, err := sumFile(u.Executable)
 	if err != nil {
@@ -124,14 +155,24 @@ func (u Updater) Rollback(ctx context.Context, restoreAll bool) (from, to string
 	}
 	var services []Service
 	for _, service := range registered {
-		if service.Running || service.in(saved.Services) {
+		if service.Running || service.in(saved.Services) || open != nil && service.in(open.Services) {
 			services = append(services, service)
 		}
 	}
-	if installed != "" && installed != saved.SHA256 && installed != saved.Installed {
+	ctx = context.WithoutCancel(ctx)
+	// The previous program is in place. Only the end is missing.
+	if open != nil && installed == open.SHA256 && (!open.Rollback || noBackup != nil) {
+		return open.To, open.From, errors.Join(u.startAll(ctx, services), u.closeJournal())
+	}
+	switch {
+	case noBackup != nil:
+		return "", "", noBackup
+	case installed == saved.SHA256 && open == nil:
+		return "", "", fmt.Errorf("version %s is already installed", saved.From)
+	case installed != "" && installed != saved.SHA256 && installed != saved.Installed:
 		return "", "", fmt.Errorf("%s is not version %s that update installed, so it stays: replace it by hand if you want version %s back", u.Executable, saved.To, saved.From)
 	}
-	return saved.To, saved.From, u.restore(context.WithoutCancel(ctx), saved, u.homes(registered), services, restoreAll)
+	return saved.To, saved.From, u.restore(ctx, saved, u.homes(registered), services, restoreAll)
 }
 
 // restore continues after a failed stop, because a broken version must not
@@ -157,6 +198,10 @@ func (u Updater) restore(ctx context.Context, saved backup, homes []string, serv
 		return err
 	}
 	defer os.Remove(staged)
+	err = u.writeJournal(journal{Rollback: true, From: saved.From, To: saved.To, SHA256: saved.SHA256, Installed: saved.Installed, Services: recorded(services)})
+	if err != nil {
+		return err
+	}
 	var problems []error
 	for _, service := range services {
 		problems = append(problems, u.stop(ctx, service))
@@ -174,24 +219,9 @@ func (u Updater) restore(ctx context.Context, saved backup, homes []string, serv
 	if incomplete {
 		problems = append(problems, errors.New("this is not finished: solve the problem and repeat nuntius update rollback"))
 	} else {
-		problems = append(problems, saved.close())
+		problems = append(problems, saved.close(), u.closeJournal())
 	}
 	return errors.Join(problems...)
-}
-
-func (u Updater) lock(ctx context.Context) (func(), error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return filelock.Acquire(ctx, filepath.Join(u.Home, "update", "update.lock"))
-}
-
-// sumFile returns an empty hash for a missing file.
-func sumFile(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	return release.Sum(data), err
 }
 
 func (u Updater) startAll(ctx context.Context, services []Service) error {

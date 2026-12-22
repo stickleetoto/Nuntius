@@ -20,14 +20,27 @@ grep -q '"captured_at"' "$work/info.json"
 "$bin" history --json | grep -q '^\[\]$'
 if "$bin" no-such-command 2> /dev/null; then echo "unknown command succeeded"; exit 1; fi
 
+# A device can read back its own export, and importing twice stores one entry.
+"$bin" node add "smoke device" --group ci > /dev/null
+"$bin" node export --out "$work/observation.json" > /dev/null
+"$bin" node import "$work/observation.json" | grep -q 'imported$'
+"$bin" node import "$work/observation.json" | grep -q 'already stored$'
+"$bin" node list --json | grep -q '"observations": 1'
+if grep -Eq '"(mac|hostname|addresses|ssid)"|([0-9]{1,3}\.){3}[0-9]{1,3}' "$work/observation.json"; then
+  echo "basic export contains identifiers"; exit 1
+fi
+if "$bin" node export --detail --out "$work/detail.json" < /dev/null 2> /dev/null; then echo "detail export skipped consent"; exit 1; fi
+test ! -e "$work/detail.json"
+
 mcp() { printf '%s\n' "$@" | "$bin" mcp; }
 mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nuntius_list_snapshots"}}' > "$work/mcp.ndjson"
-test "$(wc -l < "$work/mcp.ndjson")" -eq 3
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nuntius_list_snapshots"}}' \
+    '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nuntius_node_observation","arguments":{"node":"smoke device"}}}' > "$work/mcp.ndjson"
+test "$(wc -l < "$work/mcp.ndjson")" -eq 4
 grep -q "\"version\":\"$want\"" "$work/mcp.ndjson"
-for tool in env history info dns routes ports connections snapshot list_snapshots show_snapshot diff doctor ping trace path watch_once; do
+for tool in env history info dns routes ports connections snapshot list_snapshots show_snapshot diff doctor ping trace path watch_once nodes node_observation node_comparisons; do
   grep -q "\"name\":\"nuntius_$tool\"" "$work/mcp.ndjson" || { echo "missing MCP tool nuntius_$tool"; exit 1; }
 done
-grep -q '"isError":false' "$work/mcp.ndjson"
+test "$(grep -c '"isError":false' "$work/mcp.ndjson")" -eq 2
 echo "smoke test passed for $got on $(go env GOOS)/$(go env GOARCH)"

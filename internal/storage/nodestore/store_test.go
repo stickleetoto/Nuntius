@@ -165,3 +165,32 @@ func TestRetentionKeepsNewest(t *testing.T) {
 		t.Fatal("retention removed an unrelated file")
 	}
 }
+
+func TestParallelImportsRegisterOnce(t *testing.T) {
+	root, node := t.TempDir(), service.NewID("node")
+	registered := make([]bool, 12)
+	var wg sync.WaitGroup
+	for i := range registered {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s := New(root)
+			imports := service.ImportService{Nodes: service.NodeService{Storage: s}, Observations: s}
+			result, err := imports.Import(ctx, observation(node, int64(i)), "")
+			if err != nil {
+				t.Error(err)
+			}
+			registered[i] = result.Registered
+		}()
+	}
+	wg.Wait()
+	count := 0
+	for _, r := range registered {
+		if r {
+			count++
+		}
+	}
+	if index, err := New(root).ObservationIndex(ctx, node); err != nil || len(index) != 12 || count != 1 {
+		t.Fatal(len(index), count, err)
+	}
+}

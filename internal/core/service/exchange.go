@@ -339,11 +339,10 @@ func (s ImportService) Import(ctx context.Context, o model.Observation, alias st
 		if alias == "" {
 			alias = "device-" + ShortID(o.NodeID)
 		}
-		node, err = s.Nodes.Add(ctx, model.Node{ID: o.NodeID, Alias: alias, OS: o.Source.OS, Arch: o.Source.Arch})
+		node, result.Registered, err = s.Nodes.getOrAdd(ctx, model.Node{ID: o.NodeID, Alias: alias, OS: o.Source.OS, Arch: o.Source.Arch})
 		if err != nil {
 			return result, err
 		}
-		result.Registered = true
 	case err != nil:
 		return result, err
 	}

@@ -54,29 +54,41 @@ func (s NodeService) AddLocal(ctx context.Context, alias, group string) (model.N
 
 // Add registers a device by ID. It never changes an existing entry.
 func (s NodeService) Add(ctx context.Context, node model.Node) (model.Node, error) {
+	node, added, err := s.getOrAdd(ctx, node)
+	if err == nil && !added {
+		return model.Node{}, fmt.Errorf("device is already registered as %q (use node rename to change its name)", node.Alias)
+	}
+	return node, err
+}
+
+// getOrAdd returns the registered entry when the ID is known already. Both
+// steps share one lock, so parallel imports of a new device do not collide.
+func (s NodeService) getOrAdd(ctx context.Context, node model.Node) (out model.Node, added bool, err error) {
 	node.Alias, node.Group = strings.TrimSpace(node.Alias), strings.TrimSpace(node.Group)
 	if !ValidID(NodeIDPrefix, node.ID) {
-		return model.Node{}, errors.New("node ID must look like node- followed by 32 hexadecimal digits")
+		return model.Node{}, false, errors.New("node ID must look like node- followed by 32 hexadecimal digits")
 	}
 	if err := validLabels(node.Alias, node.Group); err != nil {
-		return model.Node{}, err
+		return model.Node{}, false, err
 	}
 	node.RegisteredAt = s.now()
-	err := s.Storage.UpdateNodes(ctx, func(nodes []model.Node) ([]model.Node, error) {
+	err = s.Storage.UpdateNodes(ctx, func(nodes []model.Node) ([]model.Node, error) {
 		for _, existing := range nodes {
 			if existing.ID == node.ID {
-				return nil, fmt.Errorf("device is already registered as %q (use node rename to change its name)", existing.Alias)
+				out, added = existing, false
+				return nodes, nil
 			}
 		}
 		if err := aliasFree(nodes, node.Alias, ""); err != nil {
 			return nil, err
 		}
+		out, added = node, true
 		return append(nodes, node), nil
 	})
 	if err != nil {
-		return model.Node{}, err
+		return model.Node{}, false, err
 	}
-	return node, nil
+	return out, added, nil
 }
 
 func (s NodeService) Rename(ctx context.Context, ref, alias string) (model.Node, error) {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -25,15 +26,31 @@ const (
 	maxLogSize = 1 << 20
 )
 
+// dispatcher allows one attempt per process to reach the Service Control
+// Manager, because Windows refuses a second one.
+var dispatcher struct {
+	sync.Mutex
+	notAService bool
+}
+
 // Run runs a service until ctx ends or, below the Service Control Manager,
 // until it asks for a stop. run gets a log writer only in the second case,
 // because a service has no standard output.
 func Run(ctx context.Context, role string, run func(ctx context.Context, log io.Writer) error) error {
+	direct := func() error {
+		return runDirect(ctx, func(ctx context.Context) error { return run(ctx, nil) })
+	}
+	dispatcher.Lock()
+	if dispatcher.notAService {
+		dispatcher.Unlock()
+		return direct()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	w := &windowsRun{ctx: ctx, cancel: cancel, role: role, run: run}
 	name, err := syscall.UTF16PtrFromString(windowsName(role))
 	if err != nil {
+		dispatcher.Unlock()
 		return err
 	}
 	table := [2]struct {
@@ -43,11 +60,14 @@ func Run(ctx context.Context, role string, run func(ctx context.Context, log io.
 	// This blocks for the lifetime of the service and fails at once when the
 	// process was not started by the Service Control Manager.
 	result, _, err := startServiceDispatcher.Call(uintptr(unsafe.Pointer(&table[0])))
+	dispatcher.notAService = result == 0 && errors.Is(err, errorNotAService)
+	alone := dispatcher.notAService
+	dispatcher.Unlock()
 	if result != 0 {
 		return w.err
 	}
-	if errors.Is(err, errorNotAService) {
-		return runDirect(ctx, func(ctx context.Context) error { return run(ctx, nil) })
+	if alone {
+		return direct()
 	}
 	return scmError("connect to the service manager", err)
 }

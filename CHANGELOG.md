@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+
+- `hub init`, `hosts`, `code`, `serve`, `nodes`, `revoke` and `audit` run a private hub that collects basic observations. It listens on loopback unless you add `--allow-remote`.
+- `agent enroll`, `run` and `status` connect a device with a one-time code and report at an interval. Each device has its own certificate, which renews by itself.
+- Observations wait in a bounded queue while the hub is unreachable, and the device keeps observing while a backlog is sent. The hub stores each one once, even when a confirmation is lost. Only an explicit rejection removes an unconfirmed one.
+- `agent run --once --interval 1h` suits schedulers: it sends everything that waits and tells the hub when to expect the next report.
+- When the answer to `agent enroll` is lost, the same code works again on the same device until it expires. With `--replace` the old certificate works until the new one is used.
+- Revoking a device ends its certificate and cancels unused codes made for it.
+- The hub limits requests, bytes and connections per device and enrollments per source address. It records enrollments, renewals, revocations, host changes and refusals.
+- MCP tool `nuntius_hub_nodes`, read-only.
+
+### Compatibility
+
+- Existing commands, MCP tools and files are unchanged. Nothing listens or sends until you run a hub or agent command. No third-party dependency was added.
+
 ## 0.6.0
 
 ### Added

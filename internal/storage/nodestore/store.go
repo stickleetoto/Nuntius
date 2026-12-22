@@ -16,6 +16,7 @@ import (
 	"nuntius/internal/core/service"
 	"nuntius/internal/storage/atomicfile"
 	"nuntius/internal/storage/filelock"
+	"nuntius/internal/storage/records"
 )
 
 const (
@@ -113,7 +114,8 @@ func (s *Store) SaveObservation(ctx context.Context, o model.Observation) (added
 		return false, 0, err
 	}
 	defer release()
-	return dir.add(ctx, recordKey{at: o.ObservedAt, id: o.ID}, o)
+	result, err := dir.Add(ctx, records.Key{At: o.ObservedAt, ID: o.ID}, o)
+	return result.Added, len(result.Removed), err
 }
 
 func (s *Store) Observations(ctx context.Context, nodeID string, limit int) ([]model.Observation, error) {
@@ -121,7 +123,7 @@ func (s *Store) Observations(ctx context.Context, nodeID string, limit int) ([]m
 	if err != nil {
 		return nil, err
 	}
-	return load[model.Observation](ctx, dir, limit)
+	return records.Load[model.Observation](ctx, dir, limit)
 }
 
 func (s *Store) ObservationIndex(_ context.Context, nodeID string) ([]model.ObservationKey, error) {
@@ -129,13 +131,13 @@ func (s *Store) ObservationIndex(_ context.Context, nodeID string) ([]model.Obse
 	if err != nil {
 		return nil, err
 	}
-	keys, err := dir.keys()
+	keys, err := dir.Keys()
 	if err != nil {
 		return nil, err
 	}
 	out := make([]model.ObservationKey, len(keys))
 	for i, key := range keys {
-		out[i] = model.ObservationKey{ID: key.id, ObservedAt: key.at}
+		out[i] = model.ObservationKey{ID: key.ID, ObservedAt: key.At}
 	}
 	return out, nil
 }
@@ -150,7 +152,7 @@ func (s *Store) DeleteObservations(ctx context.Context, nodeID, observationID st
 		return 0, err
 	}
 	defer release()
-	return dir.remove(observationID)
+	return dir.RemoveID(observationID)
 }
 
 func (s *Store) SaveComparison(ctx context.Context, c model.NodeComparison) error {
@@ -162,24 +164,24 @@ func (s *Store) SaveComparison(ctx context.Context, c model.NodeComparison) erro
 		return err
 	}
 	defer release()
-	_, _, err = s.comparisons().add(ctx, recordKey{at: c.CreatedAt, id: c.ID}, c)
+	_, err = s.comparisons().Add(ctx, records.Key{At: c.CreatedAt, ID: c.ID}, c)
 	return err
 }
 
 func (s *Store) Comparisons(ctx context.Context, limit int) ([]model.NodeComparison, error) {
-	return load[model.NodeComparison](ctx, s.comparisons(), limit)
+	return records.Load[model.NodeComparison](ctx, s.comparisons(), limit)
 }
 
 // observations builds a path from a node ID only after checking its shape.
-func (s *Store) observations(nodeID string) (records, error) {
+func (s *Store) observations(nodeID string) (records.Dir, error) {
 	if !service.ValidID(service.NodeIDPrefix, nodeID) {
-		return records{}, errors.New("invalid node ID")
+		return records.Dir{}, errors.New("invalid node ID")
 	}
-	return records{dir: filepath.Join(s.dir, "observations", nodeID), max: MaxObservationsPerNode}, nil
+	return records.Dir{Path: filepath.Join(s.dir, "observations", nodeID), Max: MaxObservationsPerNode}, nil
 }
 
-func (s *Store) comparisons() records {
-	return records{dir: filepath.Join(s.dir, "comparisons"), max: MaxComparisons}
+func (s *Store) comparisons() records.Dir {
+	return records.Dir{Path: filepath.Join(s.dir, "comparisons"), Max: MaxComparisons}
 }
 
 func (s *Store) lock(ctx context.Context) (func(), error) {

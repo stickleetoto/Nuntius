@@ -12,21 +12,23 @@ want=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' pkg/version/version.go)
 got=$("$bin" version)
 test "$got" = "$want" || { echo "version: got $got, want $want"; exit 1; }
 
+# A direct pipe into grep -q would end the program early when grep stops reading.
+has() { local text=$1 output; shift; output=$("$@"); grep -q "$text" <<< "$output"; }
+
 "$bin" info --json > "$work/info.json"
 grep -q '"captured_at"' "$work/info.json"
 "$bin" snapshot before > /dev/null
-"$bin" show before --json > "$work/snapshot.json"
-grep -q '"schema_version": 1' "$work/snapshot.json"
-"$bin" diff before before | grep -q 'No network changes'
-"$bin" history --json | grep -q '^\[\]$'
+has '"schema_version": 1' "$bin" show before --json
+has 'No network changes' "$bin" diff before before
+has '^\[\]$' "$bin" history --json
 if "$bin" no-such-command 2> /dev/null; then echo "unknown command succeeded"; exit 1; fi
 
 # A device can read back its own export, and importing twice stores one entry.
 "$bin" node add "smoke device" --group ci > /dev/null
 "$bin" node export --out "$work/observation.json" > /dev/null
-"$bin" node import "$work/observation.json" | grep -q 'imported$'
-"$bin" node import "$work/observation.json" | grep -q 'already stored$'
-"$bin" node list --json | grep -q '"observations": 1'
+has 'imported$' "$bin" node import "$work/observation.json"
+has 'already stored$' "$bin" node import "$work/observation.json"
+has '"observations": 1' "$bin" node list --json
 if grep -Eq '"(mac|hostname|addresses|ssid)"|([0-9]{1,3}\.){3}[0-9]{1,3}' "$work/observation.json"; then
   echo "basic export contains identifiers"; exit 1
 fi
@@ -40,7 +42,7 @@ mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"
     '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nuntius_node_observation","arguments":{"node":"smoke device"}}}' > "$work/mcp.ndjson"
 test "$(wc -l < "$work/mcp.ndjson")" -eq 4
 grep -q "\"version\":\"$want\"" "$work/mcp.ndjson"
-for tool in env history info dns routes ports connections snapshot list_snapshots show_snapshot diff doctor ping trace path watch_once nodes node_observation node_comparisons; do
+for tool in env history info dns routes ports connections snapshot list_snapshots show_snapshot diff doctor ping trace path watch_once nodes node_observation node_comparisons hub_nodes; do
   grep -q "\"name\":\"nuntius_$tool\"" "$work/mcp.ndjson" || { echo "missing MCP tool nuntius_$tool"; exit 1; }
 done
 test "$(grep -c '"isError":false' "$work/mcp.ndjson")" -eq 2

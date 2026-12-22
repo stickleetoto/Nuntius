@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"nuntius/internal/core/model"
 	"nuntius/internal/core/service"
 	"nuntius/pkg/version"
 )
@@ -33,7 +34,9 @@ type Dependencies struct {
 	Path        service.PathService
 	Nodes       service.NodeService
 	Comparisons service.ComparisonService
-	Timeout     time.Duration
+	// HubNodes is nil when this server has no access to a hub.
+	HubNodes func(context.Context) ([]model.HubNodeStatus, error)
+	Timeout  time.Duration
 }
 
 type Server struct{ deps Dependencies }
@@ -182,6 +185,10 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 		value, err = map[string]any{"batches": batches}, readErr
 	case "nuntius_nodes", "nuntius_node_observation", "nuntius_node_comparisons":
 		if value, err = s.callNodeTool(ctx, call.Name, call.Arguments); errors.As(err, new(argumentError)) {
+			return nil, err
+		}
+	case "nuntius_hub_nodes":
+		if value, err = s.callHubTool(ctx, call.Name, call.Arguments); errors.As(err, new(argumentError)) {
 			return nil, err
 		}
 	case "nuntius_info":
@@ -335,7 +342,7 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 func toolDefinitions() []map[string]any {
 	empty := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}
 	nameArg := objectSchema(map[string]any{"name": map[string]any{"type": "string", "description": "Snapshot name"}}, []string{"name"})
-	return append(nodeToolDefinitions(), []map[string]any{
+	return append(append(nodeToolDefinitions(), hubToolDefinitions()...), []map[string]any{
 		{"name": "nuntius_env", "description": "Inspect local links, possible tunnels, proxy variable names and firewall status. Wi-Fi identifiers are omitted.", "inputSchema": empty},
 		{"name": "nuntius_history", "description": "Read the newest locally recorded watch batches. This does not start a watch.", "inputSchema": objectSchema(map[string]any{
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": service.MaxHistoryLimit, "default": service.DefaultHistoryLimit},

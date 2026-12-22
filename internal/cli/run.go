@@ -14,10 +14,13 @@ import (
 	"syscall"
 	"time"
 
+	"nuntius/internal/agent"
 	"nuntius/internal/core/model"
 	"nuntius/internal/core/service"
+	"nuntius/internal/hub"
 	nuntiusmcp "nuntius/internal/mcp"
 	"nuntius/internal/platform"
+	"nuntius/internal/storage/hubstore"
 	"nuntius/internal/storage/jsonstore"
 	"nuntius/internal/storage/nodestore"
 	"nuntius/pkg/version"
@@ -42,6 +45,9 @@ type App struct {
 	observations service.ObservationService
 	imports      service.ImportService
 	comparisons  service.ComparisonService
+
+	hub   *hubstore.Store
+	agent *agent.Store
 }
 
 func New(out, errOut io.Writer) (*App, error) {
@@ -62,6 +68,8 @@ func New(out, errOut io.Writer) (*App, error) {
 		imports:      service.ImportService{Nodes: nodes, Observations: nodeStore},
 		comparisons:  service.ComparisonService{Nodes: nodes, Observations: nodeStore, Storage: nodeStore},
 
+		hub:         hubstore.New(root),
+		agent:       agent.NewStore(root),
 		out:         terminalWriter{out},
 		err:         terminalWriter{errOut},
 		info:        service.InfoService{Collector: collector},
@@ -90,7 +98,7 @@ func (a *App) Run(parent context.Context, args []string) error {
 	}
 
 	ctx := parent
-	if args[0] != "mcp" && args[0] != "watch" {
+	if !untimed(args) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(parent, parsed.timeout)
 		defer cancel()
@@ -223,6 +231,10 @@ func (a *App) Run(parent context.Context, args []string) error {
 		return a.printPath(result, parsed.json)
 	case "node":
 		return a.runNode(ctx, args[1:], parsed.json)
+	case "hub":
+		return a.runHub(ctx, args[1:], parsed.json)
+	case "agent":
+		return a.runAgent(ctx, args[1:], parsed.json)
 	case "history":
 		return a.runHistory(ctx, args[1:], parsed.json)
 	case "watch":
@@ -240,11 +252,29 @@ func (a *App) Run(parent context.Context, args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: nuntius mcp")
 		}
-		server := nuntiusmcp.New(nuntiusmcp.Dependencies{Environment: a.environment, Info: a.info, Snapshot: a.snap, Diff: a.diff, Doctor: a.doctor, Watch: a.watch, Path: a.path, Nodes: a.nodes, Comparisons: a.comparisons, Timeout: parsed.timeout})
+		server := nuntiusmcp.New(nuntiusmcp.Dependencies{Environment: a.environment, Info: a.info, Snapshot: a.snap, Diff: a.diff, Doctor: a.doctor, Watch: a.watch, Path: a.path, Nodes: a.nodes, Comparisons: a.comparisons, HubNodes: func(ctx context.Context) ([]model.HubNodeStatus, error) { return hub.Status(ctx, a.hub, time.Now()) }, Timeout: parsed.timeout})
 		return server.RunStdio(parent)
 	default:
 		return fmt.Errorf("unknown command %q (try: nuntius help)", args[0])
 	}
+}
+
+// untimed reports whether a command runs until it is stopped or waits for a
+// person, so the command timeout does not apply.
+func untimed(args []string) bool {
+	if args[0] == "mcp" || args[0] == "watch" {
+		return true
+	}
+	if len(args) < 2 {
+		return false
+	}
+	switch args[0] + " " + args[1] {
+	// agent run --once also sends what is queued, which can take minutes. Each
+	// step of it has its own limit.
+	case "hub serve", "agent enroll", "agent run":
+		return true
+	}
+	return false
 }
 
 type globalArgs struct {
@@ -865,6 +895,8 @@ Usage:
   nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
   nuntius history [--limit 10] [--json]
   nuntius node add|rename|group|list|observe|export|import|compare|comparisons|forget
+  nuntius hub init|hosts|code|serve|nodes|revoke|audit
+  nuntius agent enroll|run|status
   nuntius mcp
   nuntius version
 
@@ -890,6 +922,12 @@ Devices:
   node export --detail asks before adding addresses and host names.
   node import FILE and node compare A B work offline. Run nuntius node for all options.
 
+Hub:
+  hub init and hub serve collect reports on a machine you own. The hub listens
+  on this machine only unless you add --allow-remote.
+  hub code prints a one-time code. agent enroll uses it on the device, and
+  agent run sends basic observations. A hub cannot send commands to a device.
+
 MCP:
   nuntius mcp starts a local stdio MCP server. It writes protocol data only to stdout.
 `, version.Version)
@@ -912,6 +950,9 @@ func Main() int {
 			return 1
 		}
 		fmt.Fprintln(terminalWriter{os.Stderr}, "error:", err)
+		if errors.As(err, new(*agent.RefusedError)) {
+			return exitRefused
+		}
 		return 1
 	}
 	return 0

@@ -149,7 +149,7 @@ func TestDamagedRecordIsSkippedAndKept(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	path := filepath.Join(s.dir, "observations", node, recordKey{at: bad.ObservedAt, id: bad.ID}.name())
+	path := filepath.Join(s.dir, "observations", node, bad.ObservedAt.UTC().Format("20060102T150405.000000000Z")+"-"+bad.ID+".json")
 	if err := os.WriteFile(path, []byte(`{"observation_id":`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -165,36 +165,6 @@ func TestDamagedRecordIsSkippedAndKept(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || len(data) != 18 {
 		t.Fatalf("damaged file changed: %q %v", data, err)
-	}
-}
-
-func TestRetentionKeepsNewest(t *testing.T) {
-	r := records{dir: filepath.Join(t.TempDir(), "r"), max: 3}
-	total := 0
-	add := func(at int64) error {
-		_, removed, err := r.add(ctx, recordKey{at: time.Unix(at, 0), id: service.NewID("obs")}, at)
-		total += removed
-		return err
-	}
-	for _, at := range []int64{30, 10, 20, 40} {
-		if err := add(at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if total != 1 {
-		t.Fatalf("reported %d removed entries", total)
-	}
-	if err := os.WriteFile(filepath.Join(r.dir, "notes.json"), []byte("mine"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := load[int64](ctx, r, 0); err != nil || fmt.Sprint(got) != "[40 30 20]" {
-		t.Fatal(got, err)
-	}
-	if err := add(5); err == nil {
-		t.Fatal("accepted an entry that retention would remove at once")
-	}
-	if _, err := os.Stat(filepath.Join(r.dir, "notes.json")); err != nil {
-		t.Fatal("retention removed an unrelated file")
 	}
 }
 

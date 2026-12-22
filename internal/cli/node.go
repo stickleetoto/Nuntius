@@ -182,7 +182,7 @@ func (a *App) nodeExport(ctx context.Context, args []string, jsonMode bool) erro
 		detail = model.DetailExtended
 		fmt.Fprintf(a.err, detailNotice, path)
 		if !o.flags["--yes"] {
-			if err := a.confirm(ctx, "Type yes to continue: "); err != nil {
+			if err := a.confirm(ctx, "Type yes to continue: ", errDeclined); err != nil {
 				return err
 			}
 		}
@@ -231,8 +231,17 @@ var errDeclined = errors.New("cancelled; nothing was changed")
 
 // confirm runs before anything is collected or deleted. Only an explicit yes
 // counts, so closed or redirected input declines.
-func (a *App) confirm(ctx context.Context, question string) error {
+func (a *App) confirm(ctx context.Context, question string, declined error) error {
 	fmt.Fprint(a.err, question)
+	line, err := a.readLine(ctx)
+	if err == nil && !strings.EqualFold(line, "yes") {
+		err = declined
+	}
+	return err
+}
+
+// readLine returns an empty line for closed input.
+func (a *App) readLine(ctx context.Context) (string, error) {
 	answer := make(chan string, 1)
 	go func() {
 		line, _ := bufio.NewReader(a.in).ReadString('\n')
@@ -241,12 +250,9 @@ func (a *App) confirm(ctx context.Context, question string) error {
 	select {
 	case <-ctx.Done():
 		fmt.Fprintln(a.err)
-		return ctx.Err()
+		return "", ctx.Err()
 	case line := <-answer:
-		if strings.EqualFold(strings.TrimSpace(line), "yes") {
-			return nil
-		}
-		return errDeclined
+		return strings.TrimSpace(line), nil
 	}
 }
 
@@ -474,7 +480,7 @@ func (a *App) nodeForget(ctx context.Context, args []string, jsonMode bool) erro
 	}
 	fmt.Fprintln(a.err, "Saved comparisons and exported files stay. This cannot be undone.")
 	if !o.flags["--yes"] {
-		if err := a.confirm(ctx, "Type yes to continue: "); err != nil {
+		if err := a.confirm(ctx, "Type yes to continue: ", errDeclined); err != nil {
 			return err
 		}
 	}

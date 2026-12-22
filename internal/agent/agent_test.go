@@ -1,0 +1,442 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"nuntius/internal/core/model"
+	"nuntius/internal/core/service"
+	"nuntius/internal/hub"
+	"nuntius/internal/hubapi"
+	"nuntius/internal/storage/hubstore"
+)
+
+var ctx = context.Background()
+
+type testHub struct {
+	t      *testing.T
+	store  *hubstore.Store
+	admin  hub.Admin
+	enroll string
+	report string
+	skew   atomic.Int64
+}
+
+func startHub(t *testing.T, certificateDays int) *testHub {
+	t.Helper()
+	h := &testHub{t: t, store: hubstore.New(t.TempDir())}
+	now := func() time.Time { return time.Now().Add(time.Duration(h.skew.Load())) }
+	h.admin = hub.Admin{Store: h.store, Actor: "tester", Now: now}
+	if _, err := h.admin.Init(ctx, nil, certificateDays); err != nil {
+		t.Fatal(err)
+	}
+	server, err := hub.New(ctx, hub.Options{Store: h.store, Listen: "127.0.0.1:0", EnrollListen: "127.0.0.1:0", Now: now,
+		Limits: hub.Limits{RequestsPerMinute: 6000, BytesPerMinute: 1 << 30, EnrollPerMinute: 60}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.enroll, h.report = server.EnrollAddr().String(), server.ReportAddr().String()
+	run, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { server.Run(run); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return h
+}
+
+// link forwards connections to the hub and can fail in two ways.
+type link struct {
+	listener net.Listener
+	target   string
+	cut      atomic.Bool
+	// loseAnswers forwards requests but drops everything the hub sends after
+	// the handshake.
+	loseAnswers atomic.Bool
+
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+func newLink(t *testing.T, target string) *link {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &link{listener: listener, target: target}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			if l.cut.Load() {
+				conn.Close()
+				continue
+			}
+			hubSide, err := net.Dial("tcp", target)
+			if err != nil {
+				conn.Close()
+				continue
+			}
+			l.mu.Lock()
+			l.conns = append(l.conns, conn, hubSide)
+			l.mu.Unlock()
+			go func() { io.Copy(hubSide, conn); hubSide.Close() }()
+			go func() { l.answers(conn, hubSide); conn.Close() }()
+		}
+	}()
+	t.Cleanup(func() { listener.Close(); l.disconnect() })
+	return l
+}
+
+func (l *link) answers(device, hubSide net.Conn) {
+	buffer := make([]byte, 32<<10)
+	total := 0
+	for {
+		n, err := hubSide.Read(buffer)
+		if err != nil {
+			return
+		}
+		// The TLS handshake of the hub is larger than 1000 bytes and arrives first.
+		if l.loseAnswers.Load() && total > 1000 {
+			return
+		}
+		total += n
+		if _, err := device.Write(buffer[:n]); err != nil {
+			return
+		}
+	}
+}
+
+func (l *link) disconnect() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, conn := range l.conns {
+		conn.Close()
+	}
+	l.conns = nil
+}
+
+type device struct {
+	id    string
+	agent *Agent
+	link  *link
+	log   *bytes.Buffer
+}
+
+func (h *testHub) device(alias string) *device {
+	h.t.Helper()
+	d := &device{id: service.NewID(service.NodeIDPrefix), link: newLink(h.t, h.report), log: &bytes.Buffer{}}
+	d.agent = &Agent{Store: NewStore(h.t.TempDir()), Log: d.log, retry: 20 * time.Millisecond, pause: time.Millisecond, Capture: func(context.Context) (model.Observation, error) {
+		return service.BuildObservation(d.id, model.NetworkState{CapturedAt: time.Now(), OS: "linux", Arch: "arm64"}, service.LinkFacts{}, model.DetailBasic), nil
+	}}
+	h.enrollDevice(d, hub.CodeOptions{Alias: alias}, false)
+	return d
+}
+
+func (h *testHub) enrollDevice(d *device, o hub.CodeOptions, replace bool) {
+	h.t.Helper()
+	o.Lifetime = time.Minute
+	code, _, err := h.admin.CreateCode(ctx, o)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := d.agent.Store.Enroll(ctx, d.id, EnrollOptions{Hub: h.enroll, Code: code, ReportAddress: d.link.listener.Addr().String(), Replace: replace}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *testHub) count(d *device) int {
+	h.t.Helper()
+	n, err := h.store.ReportCount(d.id)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return n
+}
+
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out: " + what)
+		}
+	}
+}
+
+// The integration scenario of the v0.7 specification.
+func TestThreeDevicesWithRevocationAndOutage(t *testing.T) {
+	h := startHub(t, 90)
+	steady, revoked, flaky := h.device("steady"), h.device("revoked"), h.device("flaky")
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := map[*device]chan error{}
+	for _, d := range []*device{steady, revoked, flaky} {
+		done := make(chan error, 1)
+		results[d] = done
+		go func() { done <- d.agent.Run(run, 40*time.Millisecond) }()
+	}
+	for d := range results {
+		waitFor(t, "first reports", func() bool { return h.count(d) >= 2 })
+	}
+
+	flaky.link.cut.Store(true)
+	flaky.link.disconnect()
+	if _, err := h.admin.Revoke(ctx, "revoked"); err != nil {
+		t.Fatal(err)
+	}
+	var refused *RefusedError
+	select {
+	case err := <-results[revoked]:
+		if !errors.As(err, &refused) {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("revoked device keeps running")
+	}
+	afterRevocation := h.count(revoked)
+	waitFor(t, "queue during the outage", func() bool { n, _ := flaky.agent.Store.Queued(); return n >= 5 })
+	before := h.count(steady)
+	waitFor(t, "other devices continue", func() bool { return h.count(steady) >= before+3 })
+
+	flaky.link.cut.Store(false)
+	waitFor(t, "backlog delivered", func() bool { n, _ := flaky.agent.Store.Queued(); return n == 0 })
+	cancel()
+	for _, d := range []*device{steady, flaky} {
+		if err := <-results[d]; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.count(revoked) != afterRevocation {
+		t.Fatal("report stored after revocation")
+	}
+	reports, err := h.store.Reports(ctx, flaky.id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for i, r := range reports {
+		if seen[r.Observation.ID] {
+			t.Fatal("duplicate", r.Observation.ID)
+		}
+		seen[r.Observation.ID] = true
+		if i > 0 && r.Observation.ObservedAt.After(reports[i-1].Observation.ObservedAt) {
+			t.Fatal("history is out of order")
+		}
+	}
+}
+
+func TestLostConfirmationStoresOnce(t *testing.T) {
+	h := startHub(t, 90)
+	d := h.device("pi")
+	d.link.loseAnswers.Store(true)
+	if err := d.agent.Once(ctx); err == nil {
+		t.Fatal("confirmation was not lost")
+	}
+	waitFor(t, "hub stored the report", func() bool { return h.count(d) == 1 })
+	d.link.loseAnswers.Store(false)
+	d.link.disconnect()
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := d.agent.Store.Queued(); n != 0 || h.count(d) != 2 {
+		t.Fatal(n, h.count(d))
+	}
+}
+
+func TestQueueLimitReportsWhatWasDropped(t *testing.T) {
+	d := &device{id: service.NewID("node")}
+	s := NewStore(t.TempDir())
+	start := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	o := model.Observation{NodeID: d.id}
+	if testing.Short() {
+		t.Skip("writes the full queue")
+	}
+	// Fill the directory directly; only the last additions go through enqueue.
+	for i := range maxQueued {
+		o.ID = service.NewID("obs")
+		if err := os.MkdirAll(s.queue().Path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		name := start.Add(time.Duration(i)*time.Minute).Format("20060102T150405.000000000Z") + "-" + o.ID + ".json"
+		if err := os.WriteFile(s.queue().Path+"/"+name, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 3 {
+		o.ID = service.NewID("obs")
+		// The clock was set back. New observations must still be kept.
+		if err := s.enqueue(ctx, o, start.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dropped, err := s.Dropped()
+	if err != nil || dropped.Count != 3 || !dropped.First.Equal(start) || !dropped.Last.Equal(start.Add(2*time.Minute)) {
+		t.Fatal(dropped, err)
+	}
+	keys, _ := s.pending()
+	if len(keys) != maxQueued || keys[len(keys)-1].ID != o.ID {
+		t.Fatal(len(keys))
+	}
+}
+
+func TestRenewsBeforeExpiry(t *testing.T) {
+	h := startHub(t, 3)
+	d := h.device("pi")
+	var skew atomic.Int64
+	d.agent.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := d.agent.Store.Credentials()
+	// The hub follows the same clock. Two days stay valid for the real TLS clock.
+	skew.Store(int64(50 * time.Hour))
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := d.agent.Store.Credentials()
+	if before.Identity == after.Identity {
+		t.Fatal("certificate was not renewed")
+	}
+	state, _ := h.store.State(ctx)
+	if len(state.Nodes[0].Certificates) != 1 {
+		t.Fatal("old certificate was not retired")
+	}
+	skew.Store(int64(30 * 24 * time.Hour))
+	var refused *RefusedError
+	if err := d.agent.Once(ctx); err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), "expired") {
+		t.Fatal(err)
+	}
+}
+
+func TestRunningAgentAdoptsNewEnrollment(t *testing.T) {
+	h := startHub(t, 90)
+	d := h.device("pi")
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.enrollDevice(d, hub.CodeOptions{Node: "pi"}, true)
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if h.count(d) != 2 {
+		t.Fatal(h.count(d))
+	}
+}
+
+func TestEnrollmentTrustsOnlyTheNamedHub(t *testing.T) {
+	real, impostor := startHub(t, 90), startHub(t, 90)
+	code, _, err := real.admin.CreateCode(ctx, hub.CodeOptions{Lifetime: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(t.TempDir())
+	if _, err := s.Enroll(ctx, service.NewID("node"), EnrollOptions{Hub: impostor.enroll, Code: code}); err == nil {
+		t.Fatal("impostor accepted")
+	}
+	if _, err := s.Credentials(); !errors.Is(err, ErrNotEnrolled) {
+		t.Fatal(err)
+	}
+	// The impostor never saw the code, so it still works at the real hub.
+	if _, err := s.Enroll(ctx, service.NewID("node"), EnrollOptions{Hub: real.enroll, Code: code}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Enroll(ctx, service.NewID("node"), EnrollOptions{Hub: real.enroll, Code: code}); err == nil || !strings.Contains(err.Error(), "--replace") {
+		t.Fatal(err)
+	}
+}
+
+func TestSecondAgentIsRefused(t *testing.T) {
+	h := startHub(t, 90)
+	d := h.device("pi")
+	release, err := d.agent.Store.lockRun(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := d.agent.Store.Status(ctx)
+	if err != nil || !status.Running {
+		t.Fatal(status, err)
+	}
+	if err := d.agent.Once(ctx); !errors.Is(err, ErrRunning) {
+		t.Fatal(err)
+	}
+	release()
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err = d.agent.Store.Status(ctx)
+	if err != nil || status.Running || status.LastSuccessAt == nil || status.Queued != 0 {
+		t.Fatal(status, err)
+	}
+	text, _ := json.Marshal(status)
+	if strings.Contains(string(text), "PRIVATE") {
+		t.Fatal("status contains the key")
+	}
+}
+
+func TestDamagedQueueEntryDoesNotBlock(t *testing.T) {
+	h := startHub(t, 90)
+	d := h.device("pi")
+	o, _ := d.agent.Capture(ctx)
+	if err := d.agent.Store.enqueue(ctx, o, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(d.agent.Store.queue().Path)
+	if err := os.WriteFile(d.agent.Store.queue().Path+"/"+entries[0].Name(), []byte(`{"cut`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err := d.agent.Store.Status(ctx)
+	if err != nil || status.Rejected != 1 || status.Queued != 0 || h.count(d) != 1 {
+		t.Fatal(status, err)
+	}
+}
+
+func TestDelay(t *testing.T) {
+	a := &Agent{retry: minRetry}
+	for failures, limit := range map[int]time.Duration{1: minRetry, 3: 4 * minRetry, 500: maxRetry} {
+		for range 200 {
+			if d := a.delay(failures, errors.New("x")); d < limit/2 || d > limit {
+				t.Fatal(failures, d)
+			}
+		}
+	}
+	if d := a.delay(1, &HubError{Status: http.StatusTooManyRequests, Code: hubapi.CodeLimited, RetryAfter: time.Minute}); d < time.Minute {
+		t.Fatal(d)
+	}
+	spread := map[time.Duration]bool{}
+	for range 200 {
+		d := jitter(time.Minute)
+		if d < 54*time.Second || d > 66*time.Second+time.Nanosecond {
+			t.Fatal(d)
+		}
+		spread[d.Round(time.Second)] = true
+	}
+	if len(spread) < 8 {
+		t.Fatal("no spread")
+	}
+}
+
+func TestAddresses(t *testing.T) {
+	for given, want := range map[string]string{
+		"hub": "hub:8744", "hub:1": "hub:1", "192.0.2.1": "192.0.2.1:8744", "2001:db8::1": "[2001:db8::1]:8744",
+		"[2001:db8::1]:5": "[2001:db8::1]:5", "": "", "hub:0": "", "hub:x": "", ":5": "", "https://hub": "",
+	} {
+		if got, err := withPort(given, DefaultEnrollPort); got != want || (err != nil) != (want == "") {
+			t.Errorf("%q: %q %v", given, got, err)
+		}
+	}
+}

@@ -12,20 +12,23 @@ want=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' pkg/version/version.go)
 got=$("$bin" version)
 test "$got" = "$want" || { echo "version: got $got, want $want"; exit 1; }
 
+# A direct pipe into grep -q would end the program early when grep stops reading.
+has() { local text=$1 output; shift; output=$("$@"); grep -q "$text" <<< "$output"; }
+
 "$bin" info --json > "$work/info.json"
 grep -q '"captured_at"' "$work/info.json"
 "$bin" snapshot before > /dev/null
-"$bin" show before --json | grep -q '"schema_version": 1'
-"$bin" diff before before | grep -q 'No network changes'
-"$bin" history --json | grep -q '^\[\]$'
+has '"schema_version": 1' "$bin" show before --json
+has 'No network changes' "$bin" diff before before
+has '^\[\]$' "$bin" history --json
 if "$bin" no-such-command 2> /dev/null; then echo "unknown command succeeded"; exit 1; fi
 
 # A device can read back its own export, and importing twice stores one entry.
 "$bin" node add "smoke device" --group ci > /dev/null
 "$bin" node export --out "$work/observation.json" > /dev/null
-"$bin" node import "$work/observation.json" | grep -q 'imported$'
-"$bin" node import "$work/observation.json" | grep -q 'already stored$'
-"$bin" node list --json | grep -q '"observations": 1'
+has 'imported$' "$bin" node import "$work/observation.json"
+has 'already stored$' "$bin" node import "$work/observation.json"
+has '"observations": 1' "$bin" node list --json
 if grep -Eq '"(mac|hostname|addresses|ssid)"|([0-9]{1,3}\.){3}[0-9]{1,3}' "$work/observation.json"; then
   echo "basic export contains identifiers"; exit 1
 fi

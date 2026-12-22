@@ -12,6 +12,8 @@ report=127.0.0.1:${REPORT_PORT:-18743}
 enroll=127.0.0.1:${ENROLL_PORT:-18744}
 
 as() { local name=$1; shift; NUNTIUS_HOME="$work/$name" "$bin" "$@"; }
+# A direct pipe into grep -q would end the program early when grep stops reading.
+has() { local text=$1 output; shift; output=$("$@"); grep -q "$text" <<< "$output"; }
 fail() { echo "FAILED: $1"; cat "$work/hub.log"; exit 1; }
 expect() { local got=$1 want=$2; [ "$got" = "$want" ] || fail "$3: got $got, want $want"; }
 
@@ -36,17 +38,17 @@ expect "$(reports steady)" 1 "first report"
 kill -9 "$hub_pid"; wait "$hub_pid" 2> /dev/null || true; hub_pid=
 expect "$(status steady agent run --once)" 1 "report without a hub"
 expect "$(status steady agent run --once)" 1 "second report without a hub"
-as steady agent status | grep -q 'Waiting to be sent: 2' || fail "queue"
+has 'Waiting to be sent: 2' as steady agent status || fail "queue"
 
 serve
 as steady agent run --once
 expect "$(reports steady)" 4 "reports after the outage"
-as steady agent status | grep -q 'Waiting to be sent: 0' || fail "queue was not emptied"
+has 'Waiting to be sent: 0' as steady agent status || fail "queue was not emptied"
 
 as hub hub revoke removed --yes > /dev/null
 expect "$(status removed agent run --once)" 78 "revoked device"
 as steady agent run --once
 expect "$(reports steady)" 5 "other device after the revocation"
 expect "$(reports removed)" 1 "reports of the revoked device"
-as hub hub audit | grep -q 'refused .*revoked' || fail "audit"
+has 'refused .*revoked' as hub hub audit || fail "audit"
 echo "hub scenario passed"

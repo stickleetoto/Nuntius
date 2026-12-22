@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,9 +32,7 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 SystemCallArchitectures=native
 `
 
-const systemHardening = `CapabilityBoundingSet=
-AmbientCapabilities=
-ProtectSystem=strict
+const systemHardening = `ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -47,6 +46,14 @@ RestrictNamespaces=yes
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 `
+
+// systemRights keeps the two roles apart although they share an account. Debian
+// and Ubuntu let ping run only with CAP_NET_RAW, which the approved checks of
+// the agent need. Without packet sockets it does not allow capturing traffic.
+var systemRights = map[string]string{
+	Agent: "CapabilityBoundingSet=CAP_NET_RAW\nAmbientCapabilities=CAP_NET_RAW\nInaccessiblePaths=-" + linuxHome + "/hub\n",
+	Hub:   "CapabilityBoundingSet=\nAmbientCapabilities=\nInaccessiblePaths=-" + linuxHome + "/agent\n",
+}
 
 // SystemdUnit renders the unit file of a service.
 func SystemdUnit(d Definition) (string, error) {
@@ -84,7 +91,7 @@ func SystemdUnit(d Definition) (string, error) {
 	fmt.Fprintf(&b, "Restart=on-failure\nRestartSec=30\nRestartPreventExitStatus=%d\nTimeoutStopSec=30\nUMask=0077\n%s", ExitRefused, userHardening)
 	target := "default.target"
 	if d.System {
-		b.WriteString(systemHardening)
+		b.WriteString(systemRights[d.Role] + systemHardening)
 		target = "multi-user.target"
 	}
 	fmt.Fprintf(&b, "\n[Install]\nWantedBy=%s\n", target)
@@ -92,7 +99,8 @@ func SystemdUnit(d Definition) (string, error) {
 }
 
 var (
-	unitExecutable = regexp.MustCompile(`(?m)^ExecStart="([^"]+)" (?:agent run|hub serve)$`)
+	// Somebody may have added options or left out the quotes.
+	unitExecutable = regexp.MustCompile(`(?m)^ExecStart="?([^"\n]+?)"? (?:agent run|hub serve)(?:[ \t].*)?$`)
 	unitHome       = regexp.MustCompile(`(?m)^Environment="NUNTIUS_HOME=([^"]+)"$`)
 )
 
@@ -104,21 +112,26 @@ func parseUnit(text string) (executable, home string) {
 type systemd struct {
 	system bool
 	dir    string
-	run    runner
+	// packaged are the directories with the units of a deb or rpm.
+	packaged []string
+	run      runner
 	// lookup finds the account of system services.
 	lookup func(name string) error
+	// check refuses a program that others can replace.
+	check func(program string) error
 }
 
 func newSystemd(system bool) (Manager, error) {
-	dir := "/etc/systemd/system"
+	dir, packaged := "/etc/systemd/system", []string{"/usr/lib/systemd/system", "/lib/systemd/system"}
 	if !system {
+		packaged = nil
 		config, err := os.UserConfigDir()
 		if err != nil {
 			return nil, err
 		}
 		dir = filepath.Join(config, "systemd", "user")
 	}
-	return &systemd{system: system, dir: dir, run: runCommand, lookup: func(name string) error {
+	return &systemd{system: system, dir: dir, packaged: packaged, run: runCommand, check: checkProgram, lookup: func(name string) error {
 		_, err := user.Lookup(name)
 		return err
 	}}, nil
@@ -130,16 +143,14 @@ func (s *systemd) path(role string) string { return filepath.Join(s.dir, unitNam
 
 // exists avoids asking systemd on machines and accounts that do not run it.
 func (s *systemd) exists(role string) bool {
-	dirs := []string{s.dir}
-	if s.system {
-		dirs = append(dirs, "/usr/lib/systemd/system", "/lib/systemd/system")
-	}
-	for _, dir := range dirs {
-		if _, err := os.Lstat(filepath.Join(dir, unitName(role))); err == nil {
-			return true
-		}
-	}
-	return false
+	return hasUnit(role, s.dir) || hasUnit(role, s.packaged...)
+}
+
+func hasUnit(role string, dirs ...string) bool {
+	return slices.ContainsFunc(dirs, func(dir string) bool {
+		_, err := os.Lstat(filepath.Join(dir, unitName(role)))
+		return err == nil
+	})
 }
 
 func (s *systemd) systemctl(ctx context.Context, args ...string) (string, error) {
@@ -155,7 +166,13 @@ func (s *systemd) Install(ctx context.Context, d Definition) error {
 	if err != nil {
 		return err
 	}
+	if hasUnit(d.Role, s.packaged...) {
+		return fmt.Errorf("the installed package already registers the %s service: sudo nuntius service start %s --system", d.Role, d.Role)
+	}
 	if s.system {
+		if err := s.check(d.Executable); err != nil {
+			return err
+		}
 		if err := s.lookup(LinuxAccount); err != nil {
 			return fmt.Errorf("the system service needs its own account: sudo useradd --system --user-group --home-dir %s --shell /usr/sbin/nologin %s", linuxHome, LinuxAccount)
 		}
@@ -176,6 +193,9 @@ func (s *systemd) Install(ctx context.Context, d Definition) error {
 
 func (s *systemd) Uninstall(ctx context.Context, role string) error {
 	if _, err := os.Lstat(s.path(role)); errors.Is(err, os.ErrNotExist) {
+		if hasUnit(role, s.packaged...) {
+			return fmt.Errorf("the %s service belongs to the installed package and disappears with it: turn it off with sudo nuntius service stop %s --system", role, role)
+		}
 		return notRegistered(role)
 	}
 	if err := s.Stop(ctx, role); err != nil {

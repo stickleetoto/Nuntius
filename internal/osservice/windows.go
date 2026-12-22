@@ -22,7 +22,9 @@ type WindowsService struct {
 	RestartSeconds int
 }
 
-var windowsPath = regexp.MustCompile(`^[A-Za-z]:\\[^<>:"/|?*]+$`)
+// The service manager expands variables in the command line at every start, so
+// a percent sign could lead to another program.
+var windowsPath = regexp.MustCompile(`^[A-Za-z]:\\[^<>:"/|?*%]+$`)
 
 func windowsName(role string) string {
 	if role == Hub {
@@ -30,6 +32,8 @@ func windowsName(role string) string {
 	}
 	return "NuntiusAgent"
 }
+
+func windowsAccount(role string) string { return `NT SERVICE\` + windowsName(role) }
 
 // WindowsDefinition derives the registration of a service.
 func WindowsDefinition(d Definition) (WindowsService, error) {
@@ -51,11 +55,12 @@ func WindowsDefinition(d Definition) (WindowsService, error) {
 		Description: d.description() + ". See https://github.com/stickleetoto/Nuntius",
 		// The quotes stop Windows from trying C:\Program.exe first.
 		CommandLine:    `"` + d.Executable + `" ` + strings.Join(d.arguments(), " "),
-		Account:        `NT SERVICE\` + name,
+		Account:        windowsAccount(d.Role),
 		Environment:    []string{"NUNTIUS_HOME=" + d.Home},
 		Privileges:     []string{"SeChangeNotifyPrivilege"},
 		RestartSeconds: 30,
 	}, nil
 }
 
-var windowsCommand = regexp.MustCompile(`^"([^"]+)" (?:agent run|hub serve)$`)
+// Somebody may have added options to the registration.
+var windowsCommand = regexp.MustCompile(`^"?([^"]+?)"? (?:agent run|hub serve)(?: .*)?$`)

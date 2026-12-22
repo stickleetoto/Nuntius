@@ -28,6 +28,7 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 SystemCallArchitectures=native
 CapabilityBoundingSet=
 AmbientCapabilities=
+InaccessiblePaths=-/var/lib/nuntius/agent
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

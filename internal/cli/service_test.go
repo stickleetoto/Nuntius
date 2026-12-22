@@ -83,6 +83,13 @@ func TestServiceStatus(t *testing.T) {
 	if err := app.Run(context.Background(), []string{"service", "status", "agent"}); err != nil || !strings.Contains(out.String(), "refused permanently") {
 		t.Fatalf("%v: %s", err, out)
 	}
+	for program, warned := range map[string]bool{"": true, "/usr/bin/nuntius": false} {
+		out.Reset()
+		manager.status = osservice.Status{Registered: true, Running: true, PID: 7, Executable: program}
+		if err := app.Run(context.Background(), []string{"service", "status", "agent"}); err != nil || strings.Contains(out.String(), "cannot restart it") != warned {
+			t.Fatalf("program %q: %v: %s", program, err, out)
+		}
+	}
 	out.Reset()
 	if err := app.Run(context.Background(), []string{"service", "status", "--json"}); err != nil {
 		t.Fatal(err)

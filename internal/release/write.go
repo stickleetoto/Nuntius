@@ -68,6 +68,9 @@ func Sign(dir, key string) error {
 	if err := r.Verify(); err != nil {
 		return err
 	}
+	if err := r.Complete(); err != nil {
+		return err
+	}
 	output, err := exec.Command("ssh-keygen", "-l", "-f", key).CombinedOutput()
 	name := fingerprint.Find(output)
 	if err != nil || name == nil {

@@ -26,7 +26,7 @@ Or let the tool do both, including the provenance:
 go run ./tools/release verify -dist DIRECTORY -allowed-signers allowed_signers
 ```
 
-It fails for a changed file, a changed list, a missing signature of a signed release, and an unknown key. For an unsigned release it checks the hashes and says `UNSIGNED`.
+It fails for a changed file, a changed list, a file that the list does not contain, a missing signature of a signed release, and an unknown key. For an unsigned release it checks the hashes and says `UNSIGNED`.
 
 `nuntius update check` performs the same checks before an update.
 
@@ -49,4 +49,4 @@ For maintainers, after all packages were added:
 go run ./tools/release sign -dist dist -key KEY
 ```
 
-The key may be a file or a hardware key. The tool refuses a tree with uncommitted changes, and it writes nothing if signing fails. Never store the key in the repository or in CI. [ADR 0004](../adr/0004-release-signing.md) explains the choice.
+The key may be a file or a hardware key. The tool refuses a tree with uncommitted changes and a directory with files that the list does not contain, and it writes nothing if signing fails. Never store the key in the repository or in CI. [ADR 0004](../adr/0004-release-signing.md) explains the choice.

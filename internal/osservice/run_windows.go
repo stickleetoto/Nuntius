@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -21,9 +20,6 @@ const (
 	acceptShutdown = 4
 
 	errorNotImplemented = 120
-
-	// A larger log is moved aside when the service starts.
-	maxLogSize = 1 << 20
 )
 
 // dispatcher allows one attempt per process to reach the Service Control
@@ -108,8 +104,11 @@ func (w *windowsRun) main(uintptr, uintptr) uintptr {
 		return 0
 	}
 	w.err = nil
-	log := openLog(w.role)
-	defer log.Close()
+	log := io.Discard
+	if file := openLog(w.role); file != nil {
+		defer file.Close()
+		log = file
+	}
 	w.report(stateRunning, acceptStop|acceptShutdown, 0, 0)
 	w.err = runDirect(w.ctx, func(ctx context.Context) error { return w.run(ctx, log) })
 	if w.err != nil {
@@ -124,29 +123,7 @@ func (w *windowsRun) main(uintptr, uintptr) uintptr {
 		w.report(stateStopped, 0, uint32(errorServiceSpecific), 1)
 	default:
 		// Ending without a report counts as a crash, and only a crash restarts.
-		log.Close()
 		os.Exit(1)
 	}
 	return 0
 }
-
-// openLog falls back to a writer that discards everything.
-func openLog(role string) io.WriteCloser {
-	path := filepath.Join(os.Getenv("NUNTIUS_HOME"), "logs", "nuntius-"+role+".log")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nopLog{}
-	}
-	if info, err := os.Stat(path); err == nil && info.Size() > maxLogSize {
-		_ = os.Rename(path, path+".old")
-	}
-	log, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return nopLog{}
-	}
-	return log
-}
-
-type nopLog struct{}
-
-func (nopLog) Write(p []byte) (int, error) { return len(p), nil }
-func (nopLog) Close() error                { return nil }

@@ -41,7 +41,11 @@ The package creates the account `nuntius`, the directory `/var/lib/nuntius` for 
 sudo dnf install ./nuntius-VERSION-1.x86_64.rpm
 ```
 
-The files and the removal behave as above. The rpm carries no signature of its own, because `SHA256SUMS` covers it. A system that insists on signed packages needs `--no-gpgchecks` for this file.
+The files are the same as above. `sudo dnf remove nuntius` keeps `~/.config/Nuntius` and `/var/lib/nuntius`. It deletes `/etc/nuntius/nuntius.env` if you never changed it, and otherwise renames it to `nuntius.env.rpmsave`. The rpm carries no signature of its own, because `SHA256SUMS` covers it. A system that insists on signed packages needs `--no-gpgchecks` for this file.
+
+## Upgrade a deb or rpm
+
+Install the newer file with the same command. A running service restarts with the new version. One that is stopped or turned off stays that way. The state and your changes to `/etc/nuntius/nuntius.env` are kept.
 
 ## Homebrew
 
@@ -67,4 +71,4 @@ Installing from a local manifest needs `winget settings --enable LocalManifestFi
 
 ## Build a release
 
-`go run ./tools/release build -out dist` needs a committed tree and the exact Go version that the tool names. It writes six archives, `provenance.json`, `sbom.cdx.json` and `SHA256SUMS`. Then `deb` needs `dpkg-deb`, and `rpm` needs `rpmbuild`. The same commit gives the same archives on Windows, Linux and macOS. The deb and rpm files also depend on the version of their packaging tool.
+`go run ./tools/release build -out dist` needs a committed tree, without source files that git ignores, and the exact Go version that the tool names. It writes six archives, `provenance.json`, `sbom.cdx.json` and `SHA256SUMS`. Then `deb` needs `dpkg-deb`, and `rpm` needs `rpmbuild`. The same commit gives the same archives on Windows, Linux and macOS. The deb and rpm files also depend on the version of their packaging tool.

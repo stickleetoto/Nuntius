@@ -17,7 +17,7 @@ nuntius service uninstall agent
 
 Set up the agent or hub before you start it. The service uses the program that ran `service install`, so put it in its final place first.
 
-After an error the service manager waits 30 seconds and starts the service again. Exit code 78 means that the hub refused the device permanently, and there is no restart. `service status` shows this. Enroll the device again, then start the service.
+After an error the service manager waits 30 seconds and starts the service again. Exit code 78 means that the hub refused the device permanently, and there is no restart. On Linux and Windows `service status` shows this. On macOS it shows exit code 0, and `nuntius agent status` names the reason. Enroll the device again, then start the service.
 
 ## Options
 
@@ -31,6 +31,8 @@ nuntius hub configure          # shows what a start without options uses
 
 `--no-enroll` closes the enrollment port. Restart the service afterwards.
 
+Options that you add to a registration by hand work too. If `service status` says that a registration names no Nuntius program, an update does not restart that service.
+
 ## Linux
 
 Without further options the service belongs to your user and uses your state directory. It ends when you log out. Run `loginctl enable-linger` to keep it running.
@@ -43,25 +45,49 @@ sudo systemctl enable --now nuntius-agent
 journalctl -u nuntius-agent
 ```
 
-The units drop all capabilities and block new privileges. On a distribution where `ping` needs a file capability, a system service cannot use it.
+Without a package, create the account and the directory before the registration, and install the program where only `root` can replace it:
+
+```bash
+sudo useradd --system --user-group --home-dir /var/lib/nuntius --shell /usr/sbin/nologin nuntius
+sudo install -d -m 0700 -o nuntius -g nuntius /var/lib/nuntius
+sudo install -m 0755 nuntius /usr/local/bin/
+sudo nuntius service install agent --system
+```
+
+`service install` refuses a program that another account can change. A unit from a package is removed together with the package. `service uninstall` leaves it alone.
+
+The units block new privileges, and the hub has no capabilities. The agent keeps `CAP_NET_RAW`, because Debian and Ubuntu allow `ping` only with it. The unit also forbids packet sockets, so the agent cannot capture traffic. A service of your user cannot have this capability. On these distributions its `ping` checks fail, so use the system service for them.
+
+Both system services run as the account `nuntius`. The unit of each one hides the folder with the keys of the other. This is a second barrier and not a complete separation: run the hub and the agent on different machines if that matters to you.
 
 ## macOS
 
-The service is a LaunchAgent. It runs while you are logged in, and its output is in `logs/nuntius-agent.log` below the state directory. `--system` is not available. Do not use `sudo`.
+The service is a LaunchAgent. It runs while you are logged in, and its output is in `logs/nuntius-agent.log` below the state directory. The log starts over at 1 MiB, and `nuntius-agent.log.old` keeps the part before. `--system` is not available. Do not use `sudo`.
 
 macOS cannot exclude one exit code from restarts. After a permanent refusal the program therefore ends successfully, and the log contains the reason.
 
 ## Windows
 
-Run the commands in an elevated prompt. Copy `nuntius.exe` to a directory such as `C:\Program Files\Nuntius` first, because the service account cannot read user profiles and nobody else should be able to replace the program.
+Run the commands in an elevated prompt. Copy `nuntius.exe` to a directory such as `C:\Program Files\Nuntius` first, because the service account cannot read user profiles. `service install` refuses a program that ordinary users can replace, for example in a new folder directly below `C:\`, and a path with a percent sign, which Windows would expand.
 
-Each service runs as its own virtual account, `NT SERVICE\NuntiusAgent` or `NT SERVICE\NuntiusHub`. The state is in `%ProgramData%\Nuntius`. Only administrators and the registered services can read it. Set `NUNTIUS_HOME` to that directory when you set up the agent or hub:
+Each service runs as its own virtual account, `NT SERVICE\NuntiusAgent` or `NT SERVICE\NuntiusHub`. The state is in `%ProgramData%\Nuntius`. Register the service first, because this creates the protected directory. Then set `NUNTIUS_HOME` to it and set up the agent or hub:
 
 ```powershell
+nuntius service install agent
 $env:NUNTIUS_HOME = "$env:ProgramData\Nuntius"
 nuntius agent COMMAND
+nuntius service start agent
 ```
 
-The output is in `logs\nuntius-agent.log` in the state directory.
+| Folder | Who may change it |
+| --- | --- |
+| `hub` | administrators and the hub |
+| `agent`, `node`, `checks` | administrators and the agent |
+| `logs` | administrators and both services |
+| everything else | administrators |
+
+`service install` replaces all other rights in the directory, and `service uninstall` takes away those of the removed service. Every local user can create folders in `ProgramData`. If the directory contains a link or something that belongs to another user, the registration stops and names it. Rename the directory, register again and copy only files that you know into the new one.
+
+The output is in `logs\nuntius-agent.log` in the state directory. The log starts over at 1 MiB, and `nuntius-agent.log.old` keeps the part before.
 
 [ADR 0005](../adr/0005-operating-system-services.md) explains the design.

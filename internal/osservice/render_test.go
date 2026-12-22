@@ -53,6 +53,10 @@ func TestGoldenDefinitions(t *testing.T) {
 	golden(t, "agent-user.service", must(t, unit, err))
 	unit, err = SystemdUnit(systemHub)
 	golden(t, "hub-system.service", must(t, unit, err))
+	systemAgent := systemHub
+	systemAgent.Role = Agent
+	unit, err = SystemdUnit(systemAgent)
+	golden(t, "agent-system.service", must(t, unit, err))
 	plist, err := LaunchdPlist(macAgent)
 	golden(t, "agent.plist", must(t, plist, err))
 	service, err := WindowsDefinition(winAgent)
@@ -78,6 +82,31 @@ func TestDefinitionsReadBack(t *testing.T) {
 			break
 		} else if err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// A registration with options of its own still belongs to the program, or an
+// update would skip its service.
+func TestOptionsDoNotHideTheProgram(t *testing.T) {
+	for line, want := range map[string]string{
+		`ExecStart="/usr/local/bin/nuntius" hub serve --listen 192.0.2.1:8743 --allow-remote`: "/usr/local/bin/nuntius",
+		`ExecStart=/usr/local/bin/nuntius agent run --interval 1m`:                            "/usr/local/bin/nuntius",
+		`ExecStart="/opt/my apps/100%%/nuntius" agent run`:                                    "/opt/my apps/100%/nuntius",
+		`ExecStart="/usr/bin/other" agent runner`:                                             "",
+		`ExecStart=/bin/sh -c "sleep 1"`:                                                      "",
+	} {
+		if got, home := parseUnit("[Service]\n" + line + "\nEnvironment=\"NUNTIUS_HOME=/var/lib/nuntius\"\n"); got != want || home != linuxHome {
+			t.Errorf("%s gave %q in %q", line, got, home)
+		}
+	}
+	for command, want := range map[string]string{
+		`"C:\Program Files\Nuntius\nuntius.exe" hub serve --listen 192.0.2.1:8743`: `C:\Program Files\Nuntius\nuntius.exe`,
+		`C:\Nuntius\nuntius.exe agent run`:                                         `C:\Nuntius\nuntius.exe`,
+		`"C:\other.exe" agent runner`:                                              "",
+	} {
+		if got := firstMatch(windowsCommand, command); got != want {
+			t.Errorf("%s gave %q", command, got)
 		}
 	}
 }
@@ -108,6 +137,7 @@ func TestUnsafeDefinitionsFail(t *testing.T) {
 		"mac relative":          launchd(change(macAgent, func(d *Definition) { d.Home = "x" })),
 		"windows user profile":  windows(change(winAgent, func(d *Definition) { d.Executable = `c:\users\user\nuntius.exe` })),
 		"windows share":         windows(change(winAgent, func(d *Definition) { d.Executable = `\\host\share\nuntius.exe` })),
+		"windows variable":      windows(change(winAgent, func(d *Definition) { d.Executable = `C:\Tools\%TEMP%\nuntius.exe` })),
 		"windows quote":         windows(change(winAgent, func(d *Definition) { d.Executable = `C:\a" x "\nuntius.exe` })),
 	} {
 		if err == nil {

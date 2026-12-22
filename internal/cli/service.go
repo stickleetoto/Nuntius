@@ -129,6 +129,9 @@ func (a *App) serviceStatus(ctx context.Context, manager osservice.Manager, role
 			fmt.Fprintf(a.out, "%-6s not registered\n", s.Role)
 		case s.Running:
 			fmt.Fprintf(a.out, "%-6s running, process %d\n", s.Role, s.PID)
+			if s.Executable == "" {
+				fmt.Fprintln(a.out, "       its registration names no Nuntius program, so an update cannot restart it")
+			}
 		case s.ExitCode == osservice.ExitRefused:
 			fmt.Fprintf(a.out, "%-6s stopped, refused permanently and not restarted\n", s.Role)
 		default:
@@ -140,11 +143,12 @@ func (a *App) serviceStatus(ctx context.Context, manager osservice.Manager, role
 
 // runRole runs the agent or the hub until ctx ends or the service manager
 // stops it. run returns an error wrapping osservice.ErrRefused when a restart
-// cannot help. Below the Windows service manager the output goes to a log file.
+// cannot help. Below launchd and the Windows service manager the output goes to a
+// log file.
 func (a *App) runRole(ctx context.Context, role string, run func(context.Context) error) error {
 	return osservice.Run(ctx, role, func(ctx context.Context, log io.Writer) error {
 		if log != nil {
-			a.out, a.err = log, log
+			a.out, a.err = terminalWriter{log}, terminalWriter{log}
 		}
 		return run(ctx)
 	})

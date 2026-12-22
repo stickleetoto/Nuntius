@@ -218,6 +218,25 @@ func (r Release) Verify() error {
 	return nil
 }
 
+// Complete fails when the directory holds a file that the checksum list does
+// not cover, because a successful check would seem to include it.
+func (r Release) Complete() error {
+	entries, err := os.ReadDir(r.dir)
+	if err != nil {
+		return err
+	}
+	var extra []string
+	for _, entry := range entries {
+		if _, listed := r.Sums[entry.Name()]; !listed && entry.Name() != SumsFile && entry.Name() != SignatureFile {
+			extra = append(extra, entry.Name())
+		}
+	}
+	if len(extra) > 0 {
+		return fmt.Errorf("%s does not cover %s: nothing is known about it", SumsFile, strings.Join(extra, ", "))
+	}
+	return nil
+}
+
 func readFile(path string) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {

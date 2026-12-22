@@ -9,7 +9,9 @@ for role in agent hub; do
   echo "== $unit: $(systemctl is-enabled $unit || true), $(systemctl is-active $unit || true)"
   test "$(systemctl is-enabled $unit)" = disabled
   test "$(systemctl is-active $unit)" = inactive
-  systemd-analyze verify /usr/lib/systemd/system/$unit
+  # Older versions print problems and end successfully.
+  problems=$(systemd-analyze verify /usr/lib/systemd/system/$unit 2>&1) || { echo "$problems"; exit 1; }
+  if grep -F "$unit" <<< "$problems"; then echo "FAILED: systemd complains about $unit"; exit 1; fi
   systemd-analyze security --no-pager $unit | tail -n 1
 done
 if pgrep -x nuntius; then echo "a process started"; exit 1; fi

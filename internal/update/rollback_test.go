@@ -64,6 +64,7 @@ func TestRollbackChecksRecordedPaths(t *testing.T) {
 	for what, change := range map[string]func(b *backup, victim, home string){
 		"program": func(b *backup, victim, _ string) { b.Executable = victim },
 		"home":    func(b *backup, _, home string) { b.Homes[0].Path = home },
+		"copy":    func(b *backup, _, _ string) { b.Homes[0].Copy = copyPrefix + "/../../.." },
 		"escape":  func(b *backup, _, _ string) { b.Homes[0].Files["../escaped.json"] = release.Sum(nil) },
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -93,7 +94,11 @@ func TestRollbackChecksRecordedPaths(t *testing.T) {
 
 func TestRollbackRefusesChangedSettingsCopy(t *testing.T) {
 	u := updated(t)
-	writeFile(t, filepath.Join(stateDir(u.Home), "hub", "authority.pem"), []byte("planted key"), 0o600)
+	saved, err := u.loadBackup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(stateDir(u.Home), saved.Homes[0].Copy, "hub", "authority.pem"), []byte("planted key"), 0o600)
 	if _, _, err := u.Rollback(context.Background(), true); err == nil || !strings.Contains(err.Error(), "hub/authority.pem is damaged") {
 		t.Fatalf("got %v", err)
 	}
@@ -156,6 +161,45 @@ func TestSettingsOfServiceStayInItsDirectory(t *testing.T) {
 	}
 	if files(t, home)[key] != "service key" {
 		t.Fatal("the key of the service was not restored")
+	}
+}
+
+// The settings of the first home are copied before the second one fails.
+func TestFailedBackupKeepsTheEarlierOne(t *testing.T) {
+	ctx := context.Background()
+	u := updated(t)
+	key := filepath.Join(u.Home, "hub", "authority.pem")
+	writeFile(t, key, []byte("newer key"), 0o600)
+	home := filepath.Join(t.TempDir(), "service")
+	writeFile(t, filepath.Join(home, "update"), []byte("not a directory"), 0o600)
+	u.Managers = []osservice.Manager{&processes{executable: u.Executable, home: home, role: osservice.Agent}}
+	if _, err := u.Apply(ctx, healthyRelease(t, "1.1.0"), unsigned); err == nil || !strings.Contains(err.Error(), "the backup failed") {
+		t.Fatalf("got %v", err)
+	}
+	if v := installedVersion(t, u); v != "1.0.0" {
+		t.Fatalf("installed %s", v)
+	}
+	if copies, _ := os.ReadDir(stateDir(u.Home)); len(copies) != 1 {
+		t.Errorf("%d copies of the settings", len(copies))
+	}
+	u.Managers = nil
+	if _, _, err := u.Rollback(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if files(t, u.Home)[key] != "old key" {
+		t.Error("the settings of the earlier backup are gone")
+	}
+}
+
+func TestOnlyOneCopyOfTheSettingsStays(t *testing.T) {
+	u := updated(t)
+	if _, err := u.Apply(context.Background(), healthyRelease(t, "1.1.0"), unsigned); err != nil {
+		t.Fatal(err)
+	}
+	copies, err := os.ReadDir(stateDir(u.Home))
+	previous, _ := filepath.Glob(filepath.Join(u.Home, "update", "next-*"))
+	if err != nil || len(copies) != 1 || len(previous) != 0 {
+		t.Fatalf("%v %v %v", err, copies, previous)
 	}
 }
 

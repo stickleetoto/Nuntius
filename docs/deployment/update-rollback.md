@@ -33,7 +33,7 @@ nuntius update apply nuntius-1.0.0-linux-arm64.tar.gz
 
 This repeats the check and runs the new program once. Then it stops the running services of this program, saves the program and the settings, replaces the program and starts the services again. A stopped service stays stopped.
 
-The previous program is saved in `update/previous` below your state directory. Settings are saved in `update/previous-state` below the state directory they belong to, so the key of a hub that runs as a system service stays there.
+The previous program is saved in `update/previous` below your state directory. Settings are saved in a `copy-…` folder in `update/previous-state` below the state directory they belong to, so the key of a hub that runs as a system service stays there.
 
 A service must keep running for 10 seconds (`--health-wait`). If it does not, the previous version comes back at once and its services start again. The command then fails and names the reason.
 
@@ -53,7 +53,7 @@ A lost SSH connection does not stop a running update or return. A power failure,
 nuntius update rollback
 ```
 
-This brings the previous version back if the program was already replaced, and starts the services that ran before. Then repeat the update.
+This brings the previous version back if the program was already replaced, and starts the services that ran before. If a service does not start, the work stays open: solve the problem and repeat the command, or remove the service with `nuntius service uninstall` first. Then repeat the update.
 
 ## Return
 
@@ -84,7 +84,7 @@ On Windows the replaced program can remain as `nuntius.exe.old0` next to the new
 
 1. Stop the services: `nuntius service stop agent`.
 2. Copy the program from `update/previous` over the installed one.
-3. If the old version reports an unreadable file, copy that file from `update/previous-state`.
+3. If the old version reports an unreadable file, copy that file from the folder in `update/previous-state`.
 4. Start the services: `nuntius service start agent`.
 5. Delete `.nuntius.update.json` next to the program if it exists. On Windows it is `.nuntius.exe.update.json`.
 

@@ -59,20 +59,26 @@ func recorded(services []Service) []backupService {
 
 // backupHome lists the hashes of the settings saved for one state directory.
 type backupHome struct {
-	Path  string            `json:"path"`
+	Path string `json:"path"`
+	// Copy is the directory below stateDir that holds the files.
+	Copy  string            `json:"copy"`
 	Files map[string]string `json:"files"`
 }
 
 func (u Updater) backupDir() string { return filepath.Join(u.Home, "update", "previous") }
+
+// copyPrefix starts the name of every directory in stateDir.
+const copyPrefix = "copy-"
 
 // stateDir keeps settings below their own state directory. The key of a hub
 // that runs as a service must not end up in the profile of an administrator.
 func stateDir(home string) string { return filepath.Join(home, "update", "previous-state") }
 
 // saveBackup keeps exactly one previous version. The copies include private
-// keys, so only this user may read them.
-func (u Updater) saveBackup(p plan, running []Service) (backup, error) {
-	b := backup{
+// keys, so only this user may read them. The earlier backup stays usable until
+// the record of the new one replaces its record.
+func (u Updater) saveBackup(p plan, running []Service) (b backup, err error) {
+	b = backup{
 		SchemaVersion: backupSchema, CreatedAt: time.Now().UTC(), From: p.From, To: p.To,
 		Executable: u.Executable, Program: release.BinaryName(u.OS), SHA256: p.installed, Installed: release.Sum(p.program),
 		StateSchemas: StateSchemas, Services: recorded(running), dir: u.backupDir(),
@@ -81,12 +87,17 @@ func (u Updater) saveBackup(p plan, running []Service) (backup, error) {
 	if err != nil {
 		return b, err
 	}
+	defer func() {
+		for _, home := range b.Homes {
+			removeCopies(home.Path, func(name string) bool { return (name == home.Copy) == (err != nil) })
+		}
+	}()
 	for _, home := range p.homes {
 		saved, err := saveState(home)
+		b.Homes = append(b.Homes, saved)
 		if err != nil {
 			return b, err
 		}
-		b.Homes = append(b.Homes, saved)
 	}
 	record, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
@@ -105,28 +116,51 @@ func (u Updater) saveBackup(p plan, running []Service) (backup, error) {
 }
 
 func saveState(home string) (backupHome, error) {
-	saved := backupHome{home, map[string]string{}}
+	saved := backupHome{Path: home, Files: map[string]string{}}
 	files, err := configFiles(home)
 	if err != nil {
 		return saved, err
 	}
-	return saved, replaceDir(home, stateDir(home), func(work string) error {
-		for _, name := range files {
-			data, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(name)))
-			if err != nil {
-				return err
-			}
-			saved.Files[name] = release.Sum(data)
-			target := filepath.Join(work, filepath.FromSlash(name))
-			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-				return err
-			}
-			if err := atomicfile.Write(target, data, 0o600); err != nil {
-				return err
-			}
+	if err := makeDir(home, stateDir(home)); err != nil {
+		return saved, err
+	}
+	work, err := os.MkdirTemp(stateDir(home), copyPrefix+"*")
+	if err != nil {
+		return saved, err
+	}
+	saved.Copy = filepath.Base(work)
+	if err := protect(work); err != nil {
+		return saved, err
+	}
+	for _, name := range files {
+		data, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(name)))
+		if err != nil {
+			return saved, err
 		}
-		return nil
-	})
+		saved.Files[name] = release.Sum(data)
+		target := filepath.Join(work, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return saved, err
+		}
+		if err := atomicfile.Write(target, data, 0o600); err != nil {
+			return saved, err
+		}
+	}
+	return saved, nil
+}
+
+// removeCopies deletes the copies of settings that match. A copy that stays by
+// mistake does no harm, and the next update tries again.
+func removeCopies(home string, match func(name string) bool) {
+	if makeDir(home, stateDir(home)) != nil {
+		return
+	}
+	entries, _ := os.ReadDir(stateDir(home))
+	for _, entry := range entries {
+		if name := entry.Name(); strings.HasPrefix(name, copyPrefix) && match(name) {
+			os.RemoveAll(filepath.Join(stateDir(home), name))
+		}
+	}
 }
 
 // replaceDir fills a new directory before it takes the place of dir.
@@ -145,10 +179,18 @@ func replaceDir(home, dir string, fill func(work string) error) error {
 	if err := fill(work); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	old := work + "-old"
+	if err := os.Rename(dir, old); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return os.Rename(work, dir)
+	if err := os.Rename(work, dir); err != nil {
+		if back := os.Rename(old, dir); !errors.Is(back, os.ErrNotExist) {
+			err = errors.Join(err, back)
+		}
+		return err
+	}
+	_ = os.RemoveAll(old) // the new directory is complete
+	return nil
 }
 
 // makeDir creates dir below home. An elevated update follows no links there,
@@ -233,12 +275,15 @@ func (b backup) settings(home string) (map[string][]byte, error) {
 		if saved.Path != home {
 			continue
 		}
+		if !strings.HasPrefix(saved.Copy, copyPrefix) || filepath.Base(saved.Copy) != saved.Copy {
+			return nil, fmt.Errorf("%s names no saved settings of %s", backupRecord, home)
+		}
 		for name, sum := range saved.Files {
 			local := filepath.FromSlash(name)
 			if !filepath.IsLocal(local) {
 				return nil, fmt.Errorf("%s names a file outside the state directory", backupRecord)
 			}
-			data, err := os.ReadFile(filepath.Join(stateDir(home), local))
+			data, err := os.ReadFile(filepath.Join(stateDir(home), saved.Copy, local))
 			if err != nil {
 				return nil, err
 			}

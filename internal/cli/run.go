@@ -19,6 +19,7 @@ import (
 	nuntiusmcp "nuntius/internal/mcp"
 	"nuntius/internal/platform"
 	"nuntius/internal/storage/jsonstore"
+	"nuntius/internal/storage/nodestore"
 	"nuntius/pkg/version"
 )
 
@@ -34,6 +35,13 @@ type App struct {
 	watch       service.WatchService
 	environment service.EnvironmentService
 	path        service.PathService
+
+	in           io.Reader
+	root         string
+	nodes        service.NodeService
+	observations service.ObservationService
+	imports      service.ImportService
+	comparisons  service.ComparisonService
 }
 
 func New(out, errOut io.Writer) (*App, error) {
@@ -44,7 +52,16 @@ func New(out, errOut io.Writer) (*App, error) {
 	collector := platform.NewCollector()
 	pathProbe := platform.NewPathProbe()
 	store := jsonstore.New(root)
+	nodeStore := nodestore.New(root)
+	nodes := service.NodeService{Storage: nodeStore, Observations: nodeStore}
 	return &App{
+		in:           os.Stdin,
+		root:         root,
+		nodes:        nodes,
+		observations: service.ObservationService{Collector: platform.NewLinkCollector(), Inspector: platform.LinkInspector{}, Nodes: nodeStore},
+		imports:      service.ImportService{Nodes: nodes, Observations: nodeStore},
+		comparisons:  service.ComparisonService{Nodes: nodes, Observations: nodeStore, Storage: nodeStore},
+
 		out:         out,
 		err:         errOut,
 		info:        service.InfoService{Collector: collector},
@@ -204,6 +221,8 @@ func (a *App) Run(parent context.Context, args []string) error {
 			return err
 		}
 		return a.printPath(result, parsed.json)
+	case "node":
+		return a.runNode(ctx, args[1:], parsed.json)
 	case "history":
 		return a.runHistory(ctx, args[1:], parsed.json)
 	case "watch":
@@ -221,7 +240,7 @@ func (a *App) Run(parent context.Context, args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: nuntius mcp")
 		}
-		server := nuntiusmcp.New(nuntiusmcp.Dependencies{Environment: a.environment, Info: a.info, Snapshot: a.snap, Diff: a.diff, Doctor: a.doctor, Watch: a.watch, Path: a.path, Timeout: parsed.timeout})
+		server := nuntiusmcp.New(nuntiusmcp.Dependencies{Environment: a.environment, Info: a.info, Snapshot: a.snap, Diff: a.diff, Doctor: a.doctor, Watch: a.watch, Path: a.path, Nodes: a.nodes, Comparisons: a.comparisons, Timeout: parsed.timeout})
 		return server.RunStdio(parent)
 	default:
 		return fmt.Errorf("unknown command %q (try: nuntius help)", args[0])
@@ -845,6 +864,7 @@ Usage:
   nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
   nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
   nuntius history [--limit 10] [--json]
+  nuntius node add|rename|group|list|observe|export|import|compare|comparisons
   nuntius mcp
   nuntius version
 
@@ -863,6 +883,12 @@ Path diagnostics:
   ping  measures ICMP reachability, packet loss, RTT, and jitter.
   trace shows the hop path using tracert/traceroute (tracepath fallback on Linux).
   path combines ping quality and route tracing into one report.
+
+Devices:
+  node add NAME registers this device with a random permanent ID. Nothing is sent anywhere.
+  node export writes one observation file without addresses, hardware IDs or names.
+  node export --detail asks before adding addresses and host names.
+  node import FILE and node compare A B work offline. Run nuntius node for all options.
 
 MCP:
   nuntius mcp starts a local stdio MCP server. It writes protocol data only to stdout.

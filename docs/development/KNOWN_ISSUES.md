@@ -11,6 +11,12 @@
 | v0.8 | Low | Native ICMP exists on Windows only. Linux allows it only where `ping_group_range` includes the user | After v1.0 |
 | v0.8 | Low | The hub gets no addresses, so `hub compare` cannot tell when a host name leads to different addresses on two devices | None planned |
 | v0.8 | Low | On Linux and macOS a probe outlives a Nuntius that was killed with SIGKILL, at most until its own time limit | None planned |
+| v0.9 | Medium | There is no release key and no operating system certificate, so nothing is signed. Windows and macOS warn about the programs | The maintainer creates a key before the first release |
+| v0.9 | Medium | The repository has no license file, which package repositories ask for | The maintainer decides |
+| v0.9 | Low | Hub and agent of a Linux machine share one account. Each unit hides the folder of the other | The maintainer decides |
+| v0.9 | Low | `ping` fails in an agent that runs as a user service on Debian and Ubuntu, because only system services get the capability | None planned |
+| v0.9 | Low | An interrupted update must return to the previous version before it can start again | None planned |
+| v0.9 | Low | The tests of `internal/update` do not compile at 49a854a, df37e73 and ec21a36. Skip these commits in `git bisect` | None |
 
 ## Not verified for lack of hardware
 
@@ -19,3 +25,5 @@
 - Hub and device on two separate machines, and Tailscale. Tests use loopback.
 - Real routes with several hops and IPv6 networks.
 - Runs over several days.
+- WinGet on ARM64 and Raspberry Pi OS.
+- `sbom.cdx.json` with a CycloneDX validator.

@@ -6,9 +6,9 @@ PASS means that the acceptance criterion was checked by a test or a recorded run
 
 | Status | Count |
 | --- | ---: |
-| PASS | 26 |
-| PARTIAL | 1 |
-| IN PROGRESS | 13 |
+| PASS | 33 |
+| PARTIAL | 4 |
+| IN PROGRESS | 3 |
 | PLANNED | 110 |
 | **Total** | 150 |
 
@@ -52,7 +52,7 @@ Specification: [v0.8.md](../roadmap/v0.8.md). Depends on v0.7.
 
 | ID | Requirement | Status | Commits | Tests | Verification and remaining issues |
 | --- | --- | --- | --- | --- | --- |
-| 0.8-01 | 대상 프로필 | PASS | d11932f f749111 6cbab3e 31df936 90c3a52 8aea405 509258e eb55f11 | `TestCheckRunsOnlyRegisteredTargets`, `TestCheckRefusesResolvedGroupAddresses` | The hub has no message that starts a check |
+| 0.8-01 | 대상 프로필 | PASS | d11932f f749111 6cbab3e 31df936 90c3a52 8aea405 509258e eb55f11 12f80e9 | `TestCheckRunsOnlyRegisteredTargets`, `TestCheckRefusesResolvedGroupAddresses` | The hub has no message that starts a check |
 | 0.8-02 | 주소 계열 선택 | PASS | ff80f31 79a0e28 feea1be | `TestCheckTCPAndMissingFamily`, `TestFamilyOptionsReachEveryCommand` |  |
 | 0.8-03 | 지역화 파서 | PASS | 2216e07 8ae5cb1 29bc90e 57e4d84 | `TestParsePingOtherLanguages`, `TestPingRedirectIsNotAFailure`, `TestPingErrorFromTargetItself` | Languages other than Korean and English rest on written samples |
 | 0.8-04 | 경로 저장 | PASS | 4e9b38f 86622d2 cf817de 31df936 33b387a | `TestTraceSaveAndDiff`, `TestDamagedTraceCanBeRemoved` |  |
@@ -61,7 +61,7 @@ Specification: [v0.8.md](../roadmap/v0.8.md). Depends on v0.7.
 | 0.8-07 | 통계 요약 | PASS | ecbf5b3 1840cd8 | `TestUnknownLossIsNotZero` | the review compared 600 random series with a separate Python calculation |
 | 0.8-08 | 시점 정렬 | PASS | 013574f b2f64fb 70a5203 d09faeb 8aea405 509258e 5913d29 28d7cb2 75d2c4b 577e2c8 049fddd 09d8f13 0f3a530 | `TestSeriesWithGapsAreNotCompared`, `TestHubComparesTwoDevices`, `TestCompareDevicesWithDifferentClocks` |  |
 | 0.8-09 | 실행 예산 | PASS | 58cef1a dc75bb5 7af8631 f749111 90c3a52 0dc1ca5 eb55f11 e1500bd dcd082f 4434866 | `TestMeasurementsAlwaysHaveATimeLimit`, `TestProgramWaitsForASlot`, `TestCancelStopsMeasurement`, `TestCrashLeavesNoProcess`, `TestSlowChecksDoNotHoldUpReports` |  |
-| 0.8-10 | 측정 방식 평가 | PASS | 4e9b38f 3942f2e 13015ac bbb3952 ebdad38 bc051fc e2ce351 53d8d02 bc3f427 ad98520 85df1b6 |  | ADR 0003 measured on Windows, Linux and macOS. The macOS numbers come from GitHub runners and loopback only |
+| 0.8-10 | 측정 방식 평가 | PASS | 4e9b38f 3942f2e 13015ac bbb3952 ebdad38 bc051fc e2ce351 53d8d02 bc3f427 ad98520 85df1b6 12f80e9 |  | ADR 0003 measured on Windows, Linux and macOS. The macOS numbers come from GitHub runners and loopback only |
 
 ## v0.9
 
@@ -69,16 +69,16 @@ Specification: [v0.9.md](../roadmap/v0.9.md). Depends on v0.8.
 
 | ID | Requirement | Status | Commits | Tests | Verification and remaining issues |
 | --- | --- | --- | --- | --- | --- |
-| 0.9-01 | 빌드 재현 | IN PROGRESS |  |  |  |
-| 0.9-02 | 배포 서명 | IN PROGRESS |  |  |  |
-| 0.9-03 | 구성 명세 | IN PROGRESS |  |  |  |
-| 0.9-04 | Homebrew | IN PROGRESS |  |  |  |
-| 0.9-05 | WinGet | IN PROGRESS |  |  |  |
-| 0.9-06 | Debian 배포 | IN PROGRESS |  |  |  |
-| 0.9-07 | RPM 배포 | IN PROGRESS |  |  |  |
-| 0.9-08 | 서비스 등록 | IN PROGRESS |  |  |  |
-| 0.9-09 | 업데이트 사전 점검 | IN PROGRESS |  |  |  |
-| 0.9-10 | 복귀 절차 | IN PROGRESS |  |  |  |
+| 0.9-01 | 빌드 재현 | PASS | e813aa2 0aee385 9f32f21 7375337 b2c98d3 0e6e254 | `TestBuildIsReproducible`, `TestPackIsDeterministic` | The archives built on Windows, Linux and macOS runners had the same hashes |
+| 0.9-02 | 배포 서명 | PARTIAL | 1ede9a0 4c585a1 7375337 c3579be 9ff2f20 823d90e 0e6e254 9aadffd | `TestSignedReleaseVerifies`, `TestTamperedReleaseFails`, `TestSignatureForAnotherPurposeFails` | Changed files fail the check. Only a temporary key was used: there is no release key, so nothing is signed |
+| 0.9-03 | 구성 명세 | PASS | 43089d5 7093fce 0aee385 9f32f21 | `TestComponentList`, `TestProvenanceIsReportedSafely` | `provenance.json` links the hash of each program to its commit |
+| 0.9-04 | Homebrew | PASS | 7555e9a 9f32f21 7375337 9ff2f20 | `TestCatalogs` | Installed and removed on Intel and Apple silicon runners |
+| 0.9-05 | WinGet | PARTIAL | 7555e9a 9f32f21 8aabecf 7375337 9ff2f20 d90fbf3 2c65b56 1b9c9eb | `TestCatalogs` | Installed and removed from the local manifest on x64. ARM64 is BLOCKED: that runner has no winget |
+| 0.9-06 | Debian 배포 | PARTIAL | 7767e9c a37ec1f 9f32f21 052ca11 7375337 9ff2f20 bb22e3a ed53e2c 25102b1 9d2dd08 3e6f2f5 9aadffd | `TestDebPackages`, `TestDebControl` | Installed, upgraded and removed on Debian 12 and 13, amd64 and arm64. Raspberry Pi OS was not tested |
+| 0.9-07 | RPM 배포 | PASS | a37ec1f 4d5a2d5 052ca11 7375337 9ff2f20 9d2dd08 2c65b56 3e6f2f5 9aadffd | `TestRPMPackages` | Installed, upgraded and removed on Fedora, amd64 and arm64. Snapshots stay |
+| 0.9-08 | 서비스 등록 | PASS | 2611775 78b2a07 28f54fd 58c541f d2203bf 8105334 7375337 cb9b95e 0f6140d 8318755 e50fdd5 f9efa4c 9d2dd08 ac0c64c 9f05e83 45c5f08 fbf4c81 8f9b443 49a854a df37e73 ec21a36 fcfeb98 2c65b56 947d6e9 d9a5594 9aadffd b548b53 8e7b50a | `TestRealServiceCycle`, `TestServiceInstallStartsNothing`, `TestPackagesStartNothing`, `TestProtectHomeRemovesForeignRights` | Real systemd, launchd and Windows services on GitHub runners. No process runs after an installation |
+| 0.9-09 | 업데이트 사전 점검 | PASS | 208aa7f 3c53c27 81b84ac 4c585a1 0f6140d ab1c25b 8f9b443 | `TestIncompatibleReleaseChangesNothing`, `TestCheckReportsWithoutChanging`, `TestElevatedUpdateNeedsSafeDirectories` | The elevated case ran in the real service tests on Linux and Windows runners |
+| 0.9-10 | 복귀 절차 | PASS | 23e53d2 269bf8d 22b1b18 81b84ac 4c585a1 7375337 0f6140d b2c98d3 e50fdd5 8f9b443 49a854a ec21a36 | `TestFailedStartReturnsToPreviousVersion`, `TestRealServiceUpdate`, `TestUpdateWithRealAgentAndHub`, `TestInterruptedUpdateIsReportedAndFinished` | The previous version reports again after the new one failed to start |
 
 ## v1.0
 

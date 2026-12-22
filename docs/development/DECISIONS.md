@@ -15,4 +15,8 @@ Larger decisions have an ADR in [`docs/adr`](../adr). Smaller ones are listed he
 | v0.8 | Checks run only for targets registered on the device, and the hub has no message that starts one | A stolen hub must not become a scanner |
 | v0.8 | Device comparisons use only the time in which both devices measured, and give no ranking without common data | Different periods would blame the wrong device |
 | v0.8 | A closed MCP input does not cancel the running call | Scripts send requests through a pipe and close it before the answer |
+| v0.9 | [ADR 0004](../adr/0004-release-signing.md): OpenSSH signatures over the checksum list | Every target system already has the tool, and Nuntius needs no dependency |
+| v0.9 | [ADR 0005](../adr/0005-operating-system-services.md): services use saved settings and never start on installation | A service has no command line that a user sees, and starting needs consent |
+| v0.9 | `update` works with local files only | Nuntius does not contact any server on its own |
+| v0.9 | After an interruption, an update goes back before it goes on | One tested way out is safer than two |
 | all | Requirement status comes from a table plus Git | The list cannot claim commits that do not exist |

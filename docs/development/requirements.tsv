@@ -29,13 +29,13 @@
 0.8-08	PASS	`TestSeriesWithGapsAreNotCompared`, `TestHubComparesTwoDevices`, `TestCompareDevicesWithDifferentClocks`
 0.8-09	PASS	`TestMeasurementsAlwaysHaveATimeLimit`, `TestProgramWaitsForASlot`, `TestCancelStopsMeasurement`, `TestCrashLeavesNoProcess`, `TestSlowChecksDoNotHoldUpReports`
 0.8-10	PASS		ADR 0003 measured on Windows, Linux and macOS. The macOS numbers come from GitHub runners and loopback only
-0.9-01	IN PROGRESS
-0.9-02	IN PROGRESS
-0.9-03	IN PROGRESS
-0.9-04	IN PROGRESS
-0.9-05	IN PROGRESS
-0.9-06	IN PROGRESS
-0.9-07	IN PROGRESS
-0.9-08	IN PROGRESS
-0.9-09	IN PROGRESS
-0.9-10	IN PROGRESS
+0.9-01	PASS	`TestBuildIsReproducible`, `TestPackIsDeterministic`	The archives built on Windows, Linux and macOS runners had the same hashes
+0.9-02	PARTIAL	`TestSignedReleaseVerifies`, `TestTamperedReleaseFails`, `TestSignatureForAnotherPurposeFails`	Changed files fail the check. Only a temporary key was used: there is no release key, so nothing is signed
+0.9-03	PASS	`TestComponentList`, `TestProvenanceIsReportedSafely`	`provenance.json` links the hash of each program to its commit
+0.9-04	PASS	`TestCatalogs`	Installed and removed on Intel and Apple silicon runners
+0.9-05	PARTIAL	`TestCatalogs`	Installed and removed from the local manifest on x64. ARM64 is BLOCKED: that runner has no winget
+0.9-06	PARTIAL	`TestDebPackages`, `TestDebControl`	Installed, upgraded and removed on Debian 12 and 13, amd64 and arm64. Raspberry Pi OS was not tested
+0.9-07	PASS	`TestRPMPackages`	Installed, upgraded and removed on Fedora, amd64 and arm64. Snapshots stay
+0.9-08	PASS	`TestRealServiceCycle`, `TestServiceInstallStartsNothing`, `TestPackagesStartNothing`, `TestProtectHomeRemovesForeignRights`	Real systemd, launchd and Windows services on GitHub runners. No process runs after an installation
+0.9-09	PASS	`TestIncompatibleReleaseChangesNothing`, `TestCheckReportsWithoutChanging`, `TestElevatedUpdateNeedsSafeDirectories`	The elevated case ran in the real service tests on Linux and Windows runners
+0.9-10	PASS	`TestFailedStartReturnsToPreviousVersion`, `TestRealServiceUpdate`, `TestUpdateWithRealAgentAndHub`, `TestInterruptedUpdateIsReportedAndFinished`	The previous version reports again after the new one failed to start

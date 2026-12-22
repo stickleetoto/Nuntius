@@ -8,7 +8,7 @@ A user must be able to detect a changed release file with common tools on Window
 
 ## Decision
 
-- `SHA256SUMS` covers all files, and only this list is signed.
+- `SHA256SUMS` covers all files, and only this list is signed. Verifying a release directory fails if it holds a file outside the list.
 - `ssh-keygen -Y sign` and `-Y verify` create and check the signature, with the namespace `nuntius-release`. A signature for another purpose, such as a git commit, does not pass.
 - Trusted keys are in an `allowed_signers` file. The program contains the repository's copy. It never trusts a key that lies next to a release.
 - The state is explicit. `provenance.json` says `signed` with the key fingerprint, or `unsigned`. A release that claims a signature fails without it. Every tool prints `UNSIGNED` or `none` for the rest, and an update needs `--allow-unsigned`.

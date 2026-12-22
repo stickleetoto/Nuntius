@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/service"
 	"nuntius/internal/hubapi"
 	"nuntius/internal/storage/records"
 )
@@ -51,6 +52,37 @@ func TestEstimateClockContainsTheOffset(t *testing.T) {
 				t.Errorf("offset %s, hub after %s: %+v", offset, after, got)
 			}
 		}
+	}
+}
+
+// The loop sends a finished round without an observation. A v0.7 hub counts
+// only observations and refuses that report as a whole.
+func TestOldHubIsNamedForMeasurementsAlone(t *testing.T) {
+	d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, r *http.Request) {
+		var request hubapi.ReportRequest
+		json.NewDecoder(r.Body).Decode(&request)
+		if len(request.Observations) == 0 {
+			answer(w, http.StatusBadRequest, hubapi.ErrorResponse{Protocol: hubapi.Protocol, Code: hubapi.CodeInvalid, Message: "a report needs sent_at and 1 to 20 observations"})
+			return
+		}
+		t.Error("unexpected observation")
+	})
+	m := service.BuildMeasurement(d.id, model.CheckReport{Profile: "nas", Host: "127.0.0.1", StartedAt: time.Now()})
+	if err := d.agent.Store.enqueueEntry(ctx, m.ID, m, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	release, err := d.agent.prepare(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := d.agent.deliver(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d.agent.finish(nil)
+	status, err := d.agent.Store.Status(ctx)
+	if err != nil || status.Rejected != 1 || status.LastRejection != oldHub {
+		t.Errorf("%v %d rejected, reason %q", err, status.Rejected, status.LastRejection)
 	}
 }
 

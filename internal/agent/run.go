@@ -301,7 +301,11 @@ func (a *Agent) deliver(ctx context.Context) (more bool, err error) {
 			a.singly = len(sent)
 			return true, nil
 		}
-		a.reject(err.Error())
+		reason := err.Error()
+		if isMeasurement(sent[0]) {
+			reason = oldHub // it counts observations only and finds none
+		}
+		a.reject(reason)
 		err = a.Store.queue().Remove(sent[0])
 	}
 	if refused(err) {
@@ -333,7 +337,7 @@ func (a *Agent) refuse(err error) error {
 func (a *Agent) reject(reason string) {
 	a.report.Rejected++
 	a.report.LastRejection = reason
-	a.log.Printf("hub rejected an observation: %s", reason)
+	a.log.Printf("hub rejected an entry: %s", reason)
 }
 
 // connect reads the credentials every time, because enrollment is a separate

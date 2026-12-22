@@ -61,9 +61,11 @@ func (s Service) String() string {
 
 // Report is the result of a check. The update fits when Problems is empty.
 type Report struct {
-	From        string         `json:"from"`
-	To          string         `json:"to"`
-	Commit      string         `json:"commit"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Commit string `json:"commit"`
+	// Modified means that the release was built with uncommitted changes.
+	Modified    bool           `json:"modified"`
 	Archive     string         `json:"archive,omitempty"`
 	Signature   string         `json:"signature"`
 	Key         string         `json:"key,omitempty"`
@@ -107,7 +109,14 @@ func (u Updater) check(ctx context.Context, source string, opts Options) (plan, 
 	if err != nil {
 		return p, err
 	}
-	p.To, p.Commit = r.Version, r.Commit
+	// Without a signature anybody can choose this text.
+	if !commitFormat.MatchString(r.Commit) {
+		return p, fmt.Errorf("%s has an invalid commit %q", release.ProvenanceFile, r.Commit)
+	}
+	p.To, p.Commit, p.Modified = r.Version, r.Commit, r.Modified
+	if r.Modified {
+		p.note("the release was built with uncommitted changes, so commit %s is not its exact source", r.Commit)
+	}
 	if r.Key != "" {
 		p.Signature, p.Key = release.Signed, r.Key
 	} else if !opts.AllowUnsigned {
@@ -122,6 +131,9 @@ func (u Updater) check(ctx context.Context, source string, opts Options) (plan, 
 	if !ok {
 		p.problem("the release has no program for %s/%s", u.OS, u.Arch)
 		return p, nil
+	}
+	if name := release.ArchiveName(r.Version, u.OS, u.Arch); binary.Archive != name {
+		return p, fmt.Errorf("%s names %q instead of %s", release.ProvenanceFile, binary.Archive, name)
 	}
 	p.Archive = binary.Archive
 	if p.program, err = u.program(r, binary); err != nil {
@@ -142,6 +154,8 @@ func (u Updater) check(ctx context.Context, source string, opts Options) (plan, 
 	}
 	return p, u.checkSpace(&p)
 }
+
+var commitFormat = regexp.MustCompile(`^[0-9A-Za-z._-]{0,64}$`)
 
 func (p *plan) note(format string, args ...any) {
 	p.Notes = append(p.Notes, fmt.Sprintf(format, args...))
@@ -178,7 +192,7 @@ func (u Updater) program(r release.Release, binary release.Binary) ([]byte, erro
 		settings[setting.Key] = setting.Value
 	}
 	if goos, arch := settings["GOOS"], settings["GOARCH"]; goos != u.OS || arch != u.Arch {
-		return nil, fmt.Errorf("the program in %s was built for %s/%s", binary.Archive, goos, arch)
+		return nil, fmt.Errorf("the program in %s was built for %q/%q", binary.Archive, goos, arch)
 	}
 	return program, nil
 }

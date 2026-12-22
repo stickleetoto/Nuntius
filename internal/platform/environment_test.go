@@ -49,3 +49,15 @@ func TestWindowsDetails(t *testing.T) {
 		t.Fatal(w)
 	}
 }
+
+func TestMacHardwareAndMedia(t *testing.T) {
+	got := wifiDevices("Hardware Port: Wi-Fi\nDevice: en1\n\nHardware Port: USB\nDevice: en0")
+	if len(got) != 1 || !got["en1"] {
+		t.Fatal(got)
+	}
+	for out, want := range map[string]float64{"media: autoselect (1000baseT <full-duplex>)": 1000, " media: 2.5Gbase-T": 2500, "media: autoselect": 0} {
+		if macMediaSpeed(out) != want {
+			t.Fatal(out)
+		}
+	}
+}

@@ -2,6 +2,24 @@ package model
 
 import "time"
 
+// AddressFamily is empty when the caller has no preference.
+type AddressFamily string
+
+const (
+	IPv4 AddressFamily = "ipv4"
+	IPv6 AddressFamily = "ipv6"
+)
+
+func (f AddressFamily) Label() string {
+	switch f {
+	case IPv4:
+		return "IPv4"
+	case IPv6:
+		return "IPv6"
+	}
+	return "IP"
+}
+
 // ProbeStatus tells what a single probe observed.
 type ProbeStatus string
 
@@ -38,12 +56,13 @@ type PingSample struct {
 }
 
 type PingResult struct {
-	Target     string    `json:"target"`
-	ResolvedIP string    `json:"resolved_ip,omitempty"`
-	StartedAt  time.Time `json:"started_at"`
-	DurationMS int64     `json:"duration_ms"`
-	Sent       int       `json:"sent"`
-	Received   int       `json:"received"`
+	Target     string        `json:"target"`
+	ResolvedIP string        `json:"resolved_ip,omitempty"`
+	Family     AddressFamily `json:"family,omitempty"`
+	StartedAt  time.Time     `json:"started_at"`
+	DurationMS int64         `json:"duration_ms"`
+	Sent       int           `json:"sent"`
+	Received   int           `json:"received"`
 	// Unparsed samples count in Sent but not in LossPercent.
 	Unparsed    int          `json:"unparsed,omitempty"`
 	LossPercent float64      `json:"loss_percent"`
@@ -69,15 +88,17 @@ type TraceHop struct {
 }
 
 type TraceResult struct {
-	Target     string     `json:"target"`
-	ResolvedIP string     `json:"resolved_ip,omitempty"`
-	StartedAt  time.Time  `json:"started_at"`
-	DurationMS int64      `json:"duration_ms"`
-	MaxHops    int        `json:"max_hops"`
-	Reached    bool       `json:"reached"`
-	Tool       string     `json:"tool,omitempty"`
-	Protocol   string     `json:"protocol,omitempty"`
-	Hops       []TraceHop `json:"hops"`
+	Target         string        `json:"target"`
+	ResolvedIP     string        `json:"resolved_ip,omitempty"`
+	Family         AddressFamily `json:"family,omitempty"`
+	StartedAt      time.Time     `json:"started_at"`
+	DurationMS     int64         `json:"duration_ms"`
+	MaxHops        int           `json:"max_hops"`
+	Reached        bool          `json:"reached"`
+	Tool           string        `json:"tool,omitempty"`
+	ProbeTimeoutMS int64         `json:"probe_timeout_ms,omitempty"`
+	Protocol       string        `json:"protocol,omitempty"`
+	Hops           []TraceHop    `json:"hops"`
 	// Unparsed is set when the tool finished but no hop could be read.
 	Unparsed bool `json:"unparsed,omitempty"`
 	// Incomplete is set when the time limit ended the trace early.

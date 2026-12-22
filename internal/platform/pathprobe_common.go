@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net"
 	"net/netip"
 	"os/exec"
 	"strings"
@@ -18,22 +17,6 @@ type commandPathProbe struct{}
 
 func NewPathProbe() *commandPathProbe { return &commandPathProbe{} }
 
-func resolveTarget(ctx context.Context, target string) (netip.Addr, error) {
-	host := target
-	if h, _, err := net.SplitHostPort(target); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	if address, err := netip.ParseAddr(host); err == nil {
-		return address.Unmap(), nil
-	}
-	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
-		return netip.Addr{}, err
-	}
-	return addresses[0].Unmap(), nil
-}
-
 // traceTool is one way to trace a route on this platform.
 type traceTool struct {
 	name     string
@@ -41,19 +24,13 @@ type traceTool struct {
 	args     []string
 }
 
-func (p *commandPathProbe) Ping(ctx context.Context, target string, count int, timeout time.Duration) (model.PingResult, error) {
-	started := time.Now()
-	result := model.PingResult{Target: target, StartedAt: started.UTC()}
-	address, err := resolveTarget(ctx, target)
-	if err != nil {
-		return result, err
-	}
-	result.ResolvedIP = address.String()
+func (p *commandPathProbe) Ping(ctx context.Context, address netip.Addr, count int, timeout time.Duration) (model.PingResult, error) {
+	var result model.PingResult
 	name, args := pingCommand(address, timeout)
 	if _, err := exec.LookPath(name); err != nil {
 		return result, commandNotFound(name)
 	}
-	err = collectSamples(ctx, &result, count, func() model.PingSample {
+	err := collectSamples(ctx, &result, count, func() model.PingSample {
 		// Leave the command time to start and to report its own timeout.
 		probeCtx, cancel := context.WithTimeout(ctx, timeout+time.Second)
 		defer cancel()
@@ -68,7 +45,6 @@ func (p *commandPathProbe) Ping(ctx context.Context, target string, count int, t
 		}
 		return sample
 	})
-	result.DurationMS = time.Since(started).Milliseconds()
 	return result, err
 }
 
@@ -138,14 +114,8 @@ func summarizePing(result *model.PingResult) {
 	}
 }
 
-func (p *commandPathProbe) Trace(ctx context.Context, target string, maxHops int, timeout time.Duration) (model.TraceResult, error) {
-	started := time.Now()
-	result := model.TraceResult{Target: target, StartedAt: started.UTC(), MaxHops: maxHops, Hops: []model.TraceHop{}}
-	address, err := resolveTarget(ctx, target)
-	if err != nil {
-		return result, err
-	}
-	result.ResolvedIP = address.String()
+func (p *commandPathProbe) Trace(ctx context.Context, address netip.Addr, maxHops int, timeout time.Duration) (model.TraceResult, error) {
+	result := model.TraceResult{Hops: []model.TraceHop{}}
 	tool, err := findTool(traceTools(address, maxHops, timeout))
 	if err != nil {
 		return result, err
@@ -154,7 +124,6 @@ func (p *commandPathProbe) Trace(ctx context.Context, target string, maxHops int
 	parsed := parseTrace(string(out), address, maxHops)
 	result.Hops, result.Reached, result.Unparsed = parsed.Hops, parsed.Reached, parsed.Unparsed
 	result.Tool, result.Protocol = tool.name, tool.protocol
-	result.DurationMS = time.Since(started).Milliseconds()
 	if err := ctx.Err(); err != nil && runErr != nil {
 		result.Incomplete, result.Unparsed = true, false
 		if len(result.Hops) > 0 && errors.Is(err, context.DeadlineExceeded) {

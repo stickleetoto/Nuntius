@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"nuntius/internal/agent"
 	"nuntius/internal/core/model"
 	"nuntius/internal/core/service"
 	"nuntius/internal/osservice"
@@ -84,6 +85,11 @@ func writeRelease(t *testing.T, program []byte, o releaseOptions) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+func healthyRelease(t *testing.T, version string) string {
+	t.Helper()
+	return writeRelease(t, fakeProgram(t, version, "healthy", runtime.GOOS, runtime.GOARCH), releaseOptions{version: version})
 }
 
 var unsigned = Options{AllowUnsigned: true}
@@ -346,13 +352,16 @@ func TestRollbackRefusesDamagedBackup(t *testing.T) {
 	}
 }
 
-// processes runs the agent as a plain child process, so that the update steps
+// processes runs one role as a plain child process, so that the update steps
 // meet a real program without a service manager.
 type processes struct {
 	executable, home string
-	command          *exec.Cmd
-	exited           chan struct{}
-	starts           int
+	role             string
+	// edited hides the program and the home, as for a definition that the user changed.
+	edited  bool
+	command *exec.Cmd
+	exited  chan struct{}
+	starts  int
 	// failStop makes Stop fail without stopping anything.
 	failStop bool
 }
@@ -377,7 +386,7 @@ func (p *processes) Start(context.Context, string) error {
 		return nil
 	}
 	p.starts++
-	p.command = exec.Command(p.executable, "agent", "run")
+	p.command = exec.Command(p.executable, map[string][]string{osservice.Agent: {"agent", "run"}, osservice.Hub: {"hub", "serve"}}[p.role]...)
 	p.command.Env = append(os.Environ(), "NUNTIUS_HOME="+p.home)
 	p.exited = make(chan struct{})
 	if err := p.command.Start(); err != nil {
@@ -404,10 +413,13 @@ func (p *processes) Stop(context.Context, string) error {
 
 func (p *processes) Status(_ context.Context, role string) (osservice.Status, error) {
 	status := osservice.Status{Role: role}
-	if role != osservice.Agent {
+	if role != p.role {
 		return status, nil
 	}
-	status.Registered, status.Executable, status.Home = true, p.executable, p.home
+	status.Registered = true
+	if !p.edited {
+		status.Executable, status.Home = p.executable, p.home
+	}
 	if status.Running = p.running(); status.Running {
 		status.PID = p.command.Process.Pid
 	} else if p.command != nil {
@@ -428,7 +440,7 @@ func reports(t *testing.T, home string) []string {
 func withService(t *testing.T) (Updater, *processes) {
 	t.Helper()
 	u := install(t, fakeProgram(t, "0.9.0", "healthy", runtime.GOOS, runtime.GOARCH))
-	service := &processes{executable: u.Executable, home: u.Home}
+	service := &processes{executable: u.Executable, home: u.Home, role: osservice.Agent}
 	t.Cleanup(func() { service.failStop = false; service.Stop(context.Background(), osservice.Agent) })
 	u.Managers = []osservice.Manager{service}
 	if err := service.Start(context.Background(), osservice.Agent); err != nil {
@@ -519,6 +531,19 @@ func TestStateSchemasMatchTheStores(t *testing.T) {
 	if _, err := (service.SnapshotService{Collector: noNetwork{}, Storage: jsonstore.New(home)}).Create(ctx, "x"); err != nil {
 		t.Fatal(err)
 	}
+	checks := nodestore.NewChecks(home)
+	if err := checks.UpdateTargets(ctx, func(targets []model.TargetProfile) ([]model.TargetProfile, error) { return targets, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := checks.SaveTrace(ctx, model.SavedTrace{Version: service.SavedTraceVersion, ID: "trace-" + strings.Repeat("0", 32), SavedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := jsonstore.New(home).Record(ctx, model.WatchBatch{ObservedAt: time.Now(), Events: make([]model.WatchEvent, 1)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.NewStore(home).SaveSettings(ctx, agent.Settings{IntervalSeconds: 60}); err != nil {
+		t.Fatal(err)
+	}
 	hub := hubstore.New(home)
 	if _, err := hub.Init(ctx, hubstore.Config{CertificateDays: 1}); err != nil {
 		t.Fatal(err)
@@ -555,9 +580,10 @@ func TestRealServiceUpdate(t *testing.T) {
 	system := scope == "system"
 	ctx := context.Background()
 	u := install(t, fakeProgram(t, "0.9.0", "healthy", runtime.GOOS, runtime.GOARCH))
+	home := u.Home
 	if system {
 		old := u.Executable
-		u.Home = osservice.SystemHome()
+		home = osservice.SystemHome()
 		bin := "/usr/local/lib/nuntius-test"
 		if runtime.GOOS == "windows" {
 			bin = `C:\Program Files\NuntiusTest`
@@ -568,7 +594,7 @@ func TestRealServiceUpdate(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeFile(t, u.Executable, data, 0o755)
-		t.Cleanup(func() { os.RemoveAll(bin); os.RemoveAll(u.Home) })
+		t.Cleanup(func() { os.RemoveAll(bin); os.RemoveAll(home) })
 	}
 	resolved, err := filepath.EvalSymlinks(u.Executable)
 	if err != nil {
@@ -582,7 +608,7 @@ func TestRealServiceUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.Managers = []osservice.Manager{manager}
-	if err := manager.Install(ctx, osservice.Definition{Role: osservice.Agent, Executable: u.Executable, Home: u.Home, System: system}); err != nil {
+	if err := manager.Install(ctx, osservice.Definition{Role: osservice.Agent, Executable: u.Executable, Home: home, System: system}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { manager.Uninstall(ctx, osservice.Agent) })
@@ -598,7 +624,7 @@ func TestRealServiceUpdate(t *testing.T) {
 	check := func(version string, count int) {
 		t.Helper()
 		status, err := manager.Status(ctx, osservice.Agent)
-		got := reports(t, u.Home)
+		got := reports(t, home)
 		t.Logf("%+v, reports %q", status, got)
 		if err != nil || !status.Running || installedVersion(t, u) != version || len(got) != count || got[count-1] != "report from "+version {
 			t.Fatalf("want version %s running after %d reports: %v", version, count, err)

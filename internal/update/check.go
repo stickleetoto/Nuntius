@@ -72,6 +72,8 @@ type Report struct {
 	SpaceFree   uint64         `json:"space_free"`
 	Services    []Service      `json:"services"`
 	Problems    []string       `json:"problems"`
+	// Notes are worth knowing but do not stop an update.
+	Notes []string `json:"notes"`
 }
 
 type plan struct {
@@ -88,7 +90,7 @@ func (u Updater) Check(ctx context.Context, source string, opts Options) (Report
 }
 
 func (u Updater) check(ctx context.Context, source string, opts Options) (plan, error) {
-	p := plan{Report: Report{From: u.Version, Signature: release.Unsigned, Services: []Service{}, Problems: []string{}}}
+	p := plan{Report: Report{From: u.Version, Signature: release.Unsigned, Services: []Service{}, Problems: []string{}, Notes: []string{}}}
 	info, err := os.Stat(source)
 	if err != nil {
 		return p, err
@@ -98,6 +100,10 @@ func (u Updater) check(ctx context.Context, source string, opts Options) (plan, 
 		dir, archive = filepath.Dir(source), filepath.Base(source)
 	}
 	r, err := release.Open(dir, opts.AllowedSigners)
+	if err != nil {
+		return p, err
+	}
+	order, err := release.CompareVersions(r.Version, u.Version)
 	if err != nil {
 		return p, err
 	}
@@ -122,10 +128,6 @@ func (u Updater) check(ctx context.Context, source string, opts Options) (plan, 
 		return p, err
 	}
 
-	order, err := release.CompareVersions(r.Version, u.Version)
-	if err != nil {
-		return p, err
-	}
 	if order <= 0 && !opts.AllowDowngrade {
 		p.problem("version %s is not newer than the installed %s: add --allow-downgrade to install it anyway", r.Version, u.Version)
 	}
@@ -139,6 +141,10 @@ func (u Updater) check(ctx context.Context, source string, opts Options) (plan, 
 		return p, err
 	}
 	return p, u.checkSpace(&p)
+}
+
+func (p *plan) note(format string, args ...any) {
+	p.Notes = append(p.Notes, fmt.Sprintf(format, args...))
 }
 
 func (p *plan) problem(format string, args ...any) {
@@ -177,7 +183,8 @@ func (u Updater) program(r release.Release, binary release.Binary) ([]byte, erro
 	return program, nil
 }
 
-// services returns the registrations of the installed program.
+// services returns the registrations of the installed program. A definition
+// that the user edited names no program. It probably starts this one.
 func (u Updater) services(ctx context.Context) ([]Service, error) {
 	found := []Service{}
 	for _, manager := range u.Managers {
@@ -186,7 +193,7 @@ func (u Updater) services(ctx context.Context) ([]Service, error) {
 			if err != nil {
 				return nil, fmt.Errorf("cannot read the state of the %s service: %w", role, err)
 			}
-			if status.Registered && sameFile(status.Executable, u.Executable) {
+			if status.Registered && (status.Executable == "" || sameFile(status.Executable, u.Executable)) {
 				found = append(found, Service{Role: role, System: status.System, Running: status.Running, manager: manager, home: status.Home})
 			}
 		}
@@ -203,11 +210,22 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(left, right)
 }
 
+// homes returns the state directories of this user and of the services.
+func (u Updater) homes(services []Service) []string {
+	homes := []string{u.Home}
+	for _, service := range services {
+		if service.home != "" && !slices.Contains(homes, service.home) {
+			homes = append(homes, service.home)
+		}
+	}
+	return homes
+}
+
 func (u Updater) checkState(p *plan, supported map[string]int) error {
-	p.homes = []string{u.Home}
+	p.homes = u.homes(p.Services)
 	for _, service := range p.Services {
-		if service.home != "" && !slices.Contains(p.homes, service.home) {
-			p.homes = append(p.homes, service.home)
+		if service.home == "" {
+			p.note("the definition of the service %s was edited, so its settings are neither checked nor saved", service)
 		}
 	}
 	p.State = map[string]int{}
@@ -221,6 +239,13 @@ func (u Updater) checkState(p *plan, supported map[string]int) error {
 		}
 		for dir, schema := range found {
 			p.State[dir] = max(p.State[dir], schema)
+		}
+		damaged, err := damagedFiles(home)
+		if err != nil {
+			return err
+		}
+		for _, name := range damaged {
+			p.note("%s is damaged", filepath.Join(home, filepath.FromSlash(name)))
 		}
 	}
 	for _, problem := range unreadable(p.State, supported) {
@@ -251,7 +276,7 @@ func (u Updater) checkSpace(p *plan) error {
 			p.SpaceNeeded += uint64(info.Size())
 		}
 	}
-	for i, dir := range []string{filepath.Dir(u.Executable), u.Home} {
+	for i, dir := range append([]string{filepath.Dir(u.Executable)}, p.homes...) {
 		free, err := u.FreeSpace(existing(dir))
 		if err != nil {
 			return fmt.Errorf("free space of %s: %w", dir, err)

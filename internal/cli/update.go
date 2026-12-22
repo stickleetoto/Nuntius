@@ -111,6 +111,9 @@ func (a *App) updateFrom(ctx context.Context, apply bool, args []string, jsonMod
 		if jsonMode {
 			return a.printValue(report, true)
 		}
+		for _, note := range report.Notes {
+			fmt.Fprintln(a.err, "note:", note)
+		}
 		fmt.Fprintf(a.out, "Updated from %s to %s (%s). Undo it with: nuntius update rollback\n", report.From, report.To, report.Signature)
 		return nil
 	}
@@ -147,6 +150,9 @@ func (a *App) printUpdateReport(r update.Report) {
 		} else {
 			fmt.Fprintf(a.out, "Service    %s is stopped and stays stopped\n", service)
 		}
+	}
+	for _, note := range r.Notes {
+		fmt.Fprintf(a.out, "Note       %s\n", note)
 	}
 	for _, problem := range r.Problems {
 		fmt.Fprintf(a.out, "Problem    %s\n", problem)

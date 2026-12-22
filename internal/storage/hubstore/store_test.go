@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"nuntius/internal/core/port"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -132,5 +134,33 @@ func TestAuditSurvivesTornLine(t *testing.T) {
 	entries, err := s.Audit(ctx, 10)
 	if err != nil || len(entries) != 2 || entries[0].Action != "after" {
 		t.Fatal(entries, err)
+	}
+}
+
+func TestDamagedReportIsReplacedByTheDevice(t *testing.T) {
+	s := New(t.TempDir())
+	node := service.NewID("node")
+	first, second := report(node, service.NewID("obs"), 100), report(node, service.NewID("obs"), 200)
+	for _, r := range []model.HubReport{first, second} {
+		if _, err := s.SaveReport(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := filepath.Glob(s.path("reports/" + node + "/*" + second.Observation.ID + ".json"))
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	if err := os.WriteFile(files[0], []byte(`{"cut`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := s.Reports(ctx, node, 1)
+	if !errors.As(err, new(*port.DamagedError)) || len(latest) != 1 || latest[0].Observation.ID != first.Observation.ID {
+		t.Fatal(latest, err)
+	}
+	if stored, err := s.SaveReport(ctx, second); err != nil || !stored {
+		t.Fatal(stored, err)
+	}
+	if all, err := s.Reports(ctx, node, 0); err != nil || len(all) != 2 {
+		t.Fatal(all, err)
 	}
 }

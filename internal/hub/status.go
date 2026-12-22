@@ -2,11 +2,13 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
 	"nuntius/internal/hubapi"
 	"nuntius/internal/storage/hubstore"
 )
@@ -46,7 +48,8 @@ func Status(ctx context.Context, store *hubstore.Store, now time.Time) ([]model.
 	for _, node := range state.Nodes {
 		status := model.HubNodeStatus{Node: node.Node, Connection: model.ConnectionNever}
 		latest, err := store.Reports(ctx, node.ID, 1)
-		if err != nil {
+		// The newest readable report still tells when the device was heard.
+		if err != nil && !errors.As(err, new(*port.DamagedError)) {
 			return nil, err
 		}
 		if status.Reports, err = store.ReportCount(node.ID); err != nil {

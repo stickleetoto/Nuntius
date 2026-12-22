@@ -167,6 +167,13 @@ func (s *Store) SaveReport(ctx context.Context, report model.HubReport) (bool, e
 			continue
 		}
 		stored, err := records.Read[model.HubReport](dir, key)
+		if errors.As(err, new(*port.DamagedError)) {
+			// The device still has the original, so replace the damaged copy.
+			if err := dir.Remove(key); err != nil {
+				return false, err
+			}
+			break
+		}
 		if err != nil {
 			return false, err
 		}

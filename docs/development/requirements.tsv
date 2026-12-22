@@ -10,14 +10,14 @@
 0.6-09	PARTIAL	`TestNativeLinkCollection`, Korean WLAN fixture	Service-stopped case measured on Korean Windows. Connected Wi-Fi and a physical Mac are BLOCKED: no hardware	e5c222b
 0.6-10	PASS	`TestNodeTools`		172f287 8695a9d
 0.7-01	PASS	`TestRemoteListeningIsExplicit`, `TestHubAndAgentCommands`		
-0.7-02	PASS	`TestCodeWorksOnce`, `TestCodeCannotTakeOverDevice`		45406e3 d9a3393
+0.7-02	PASS	`TestCodeWorksOnce`, `TestCodeCannotTakeOverDevice`, `TestCodeCanBeRepeatedByTheSameKeyOnly`		45406e3 d9a3393
 0.7-03	PASS	`TestEnrollmentTrustsOnlyTheNamedHub`, `TestReportPortNeedsHubCertificate`		4ef1f18 d9a3393
-0.7-04	PASS	`TestRenewalKeepsOldCertificateUntilNewOneIsUsed`, `TestRenewsBeforeExpiry`, `TestThreeDevicesWithRevocationAndOutage`	The authority itself has no rollover yet (valid for ten years)	45406e3 d9a3393
-0.7-05	PASS	`TestDelay`	Spread checked in the delay function, not with a real fleet	
-0.7-06	PASS	`TestQueueLimitReportsWhatWasDropped`		
+0.7-04	PASS	`TestRenewalKeepsOldCertificateUntilNewOneIsUsed`, `TestShortCertificateOutlivesLongInterval`, `TestRevocationCancelsUnusedCodes`	The authority itself has no rollover yet (valid for ten years)	45406e3 d9a3393
+0.7-05	PASS	`TestReportsSpreadOut`, `TestDelay`	Spread checked on a simulated clock, not with a real fleet
+0.7-06	PASS	`TestQueueLimitReportsWhatWasDropped`, `TestQueueLimitInBytes`, `TestObservesWhileBacklogIsSent`
 0.7-07	PASS	`TestLostConfirmationStoresOnce`, `scripts/hub-scenario.sh`		213d6e9 d9a3393
 0.7-08	PASS	`TestClassify`, `TestReportsAreStoredOnce`		4eb0edc
-0.7-09	PASS	`TestLimitsArePerDevice`, `TestBadRequests`		2a34e7c d9a3393
+0.7-09	PASS	`TestLimitsArePerDevice`, `TestByteLimit`, `TestConnectionsArePerDevice`, `TestEnrollmentLimits`		2a34e7c d9a3393
 0.7-10	PASS	`TestCodeWorksOnce`, `TestAuditSurvivesTornLine`		213d6e9 2a34e7c
 0.8-01	IN PROGRESS
 0.8-02	IN PROGRESS

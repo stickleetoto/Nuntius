@@ -19,15 +19,15 @@ Specification: [v0.6.md](../roadmap/v0.6.md). Depends on v0.5.
 | ID | Requirement | Status | Commits | Tests | Verification and remaining issues |
 | --- | --- | --- | --- | --- | --- |
 | 0.6-01 | 장치 ID | PASS | 1ea10b3 e511157 935527a | `TestIdentitySurvivesRestartAndRename`, `TestConcurrentFirstUseCreatesOneIdentity` |  |
-| 0.6-02 | 별칭 관리 | PASS | 8209058 73e9c17 | `TestNodeRegistration`, `TestNodeCommandErrors` | QA found look-alike Korean names in different Unicode forms; fix in progress |
+| 0.6-02 | 별칭 관리 | PASS | 8209058 73e9c17 1dd7b05 3138ae4 96602df 0eb9d3c b275602 | `TestNodeRegistration`, `TestNodeCommandErrors` | QA found look-alike Korean names in different Unicode forms; fix in progress |
 | 0.6-03 | 수집 범위 | PASS | 459097f 733250a | `TestBasicObservationHoldsNoIdentifiers`, `scripts/smoke.sh` |  |
-| 0.6-04 | 상세 수집 동의 | IN PROGRESS | 73e9c17 a13e03b | `TestDetailedExportNeedsConsent` | QA: the consent text says no MAC addresses, but IPv6 addresses can contain one; fix in progress |
-| 0.6-05 | 교환 형식 | PASS | 698cbce 57788ec fe3dd2a | `TestDecodeNamesEveryMissingField`, `TestDecodeRejectsInvalidValues` | Fuzzed for 9,497 executions in Linux without a failure |
-| 0.6-06 | 파일 내보내기 | PASS | 68d60aa 73e9c17 | `TestFailedWriteKeepsPreviousFile`, `TestExportKeepsExistingFile` | QA killed 150 exports by hand; the target file was never damaged |
-| 0.6-07 | 파일 가져오기 | IN PROGRESS | 698cbce 73e9c17 | `TestObservationsAreStoredOnce`, `TestImportReportsEachBadFile` | QA: import of a named pipe hangs, parallel imports of a new device can fail; fix in progress |
-| 0.6-08 | 장치 간 비교 | IN PROGRESS | ed0512f a13e03b | `TestCompareObservations`, `TestOfflineComparisonOfTwoDevices` | QA: a full-tunnel VPN is reported as the physical link; fix in progress |
+| 0.6-04 | 상세 수집 동의 | IN PROGRESS | 73e9c17 a13e03b 8259070 | `TestDetailedExportNeedsConsent` | QA: the consent text says no MAC addresses, but IPv6 addresses can contain one; fix in progress |
+| 0.6-05 | 교환 형식 | PASS | 698cbce 57788ec fe3dd2a a781fc4 8a345f4 b8749b5 | `TestDecodeNamesEveryMissingField`, `TestDecodeRejectsInvalidValues` | Fuzzed for 9,497 executions in Linux without a failure |
+| 0.6-06 | 파일 내보내기 | PASS | 68d60aa 73e9c17 b8749b5 | `TestFailedWriteKeepsPreviousFile`, `TestExportKeepsExistingFile` | QA killed 150 exports by hand; the target file was never damaged |
+| 0.6-07 | 파일 가져오기 | IN PROGRESS | 698cbce 73e9c17 a781fc4 8a345f4 4e528e5 26e5022 8d2b014 6fd7771 54c11c0 0cf7f37 b8749b5 b275602 | `TestObservationsAreStoredOnce`, `TestImportReportsEachBadFile` | QA: import of a named pipe hangs, parallel imports of a new device can fail; fix in progress |
+| 0.6-08 | 장치 간 비교 | IN PROGRESS | ed0512f a13e03b 6ee9efa 7c80e5d | `TestCompareObservations`, `TestOfflineComparisonOfTwoDevices` | QA: a full-tunnel VPN is reported as the physical link; fix in progress |
 | 0.6-09 | 수집기 검증 | PARTIAL | e5c222b | `TestNativeLinkCollection`, Korean WLAN fixture | Service-stopped case measured on Korean Windows. Connected Wi-Fi and a physical Mac are BLOCKED: no hardware |
-| 0.6-10 | 로컬 MCP 조회 | PASS | 172f287 8695a9d | `TestNodeTools` |  |
+| 0.6-10 | 로컬 MCP 조회 | PASS | 172f287 8695a9d 7c80e5d | `TestNodeTools` |  |
 
 ## v0.7
 
@@ -35,16 +35,16 @@ Specification: [v0.7.md](../roadmap/v0.7.md). Depends on v0.6.
 
 | ID | Requirement | Status | Commits | Tests | Verification and remaining issues |
 | --- | --- | --- | --- | --- | --- |
-| 0.7-01 | 허브 시작 | PASS | cfba0e6 | `TestRemoteListeningIsExplicit`, `TestHubAndAgentCommands` |  |
-| 0.7-02 | 최초 등록 | PASS | 45406e3 d9a3393 5b9ec88 cfba0e6 | `TestCodeWorksOnce`, `TestCodeCannotTakeOverDevice` |  |
-| 0.7-03 | 장치 인증 | PASS | 4ef1f18 d9a3393 5b9ec88 | `TestEnrollmentTrustsOnlyTheNamedHub`, `TestReportPortNeedsHubCertificate` |  |
-| 0.7-04 | 인증서 수명 | PASS | 45406e3 d9a3393 c62d396 | `TestRenewalKeepsOldCertificateUntilNewOneIsUsed`, `TestRenewsBeforeExpiry`, `TestThreeDevicesWithRevocationAndOutage` | The authority itself has no rollover yet (valid for ten years) |
-| 0.7-05 | 주기 보고 | PASS | c62d396 cfba0e6 | `TestDelay` | Spread checked in the delay function, not with a real fleet |
-| 0.7-06 | 오프라인 대기열 | PASS | 436fe42 | `TestQueueLimitReportsWhatWasDropped` |  |
-| 0.7-07 | 재전송 처리 | PASS | 213d6e9 d9a3393 c62d396 | `TestLostConfirmationStoresOnce`, `scripts/hub-scenario.sh` |  |
-| 0.7-08 | 연결 상태 | PASS | 4eb0edc 875aee4 cfba0e6 | `TestClassify`, `TestReportsAreStoredOnce` |  |
-| 0.7-09 | 자원 제한 | PASS | 2a34e7c d9a3393 | `TestLimitsArePerDevice`, `TestBadRequests` |  |
-| 0.7-10 | 등록 감사 | PASS | 213d6e9 2a34e7c cfba0e6 | `TestCodeWorksOnce`, `TestAuditSurvivesTornLine` |  |
+| 0.7-01 | 허브 시작 | PASS | cfba0e6 20e75e9 | `TestRemoteListeningIsExplicit`, `TestHubAndAgentCommands` |  |
+| 0.7-02 | 최초 등록 | PASS | 45406e3 d9a3393 5b9ec88 cfba0e6 d48b676 9ceb828 40ff5f7 | `TestCodeWorksOnce`, `TestCodeCannotTakeOverDevice`, `TestCodeCanBeRepeatedByTheSameKeyOnly` |  |
+| 0.7-03 | 장치 인증 | PASS | 4ef1f18 d9a3393 5b9ec88 2874f8c 9a13a5e 0e7c78f | `TestEnrollmentTrustsOnlyTheNamedHub`, `TestReportPortNeedsHubCertificate` |  |
+| 0.7-04 | 인증서 수명 | PASS | 45406e3 d9a3393 c62d396 857f40d 9ceb828 433eb29 18eecfd 0e7c78f 5734e74 | `TestRenewalKeepsOldCertificateUntilNewOneIsUsed`, `TestShortCertificateOutlivesLongInterval`, `TestRevocationCancelsUnusedCodes` | The authority itself has no rollover yet (valid for ten years) |
+| 0.7-05 | 주기 보고 | PASS | c62d396 cfba0e6 98f6e6f 8bb97fc | `TestReportsSpreadOut`, `TestDelay` | Spread checked on a simulated clock, not with a real fleet |
+| 0.7-06 | 오프라인 대기열 | PASS | 436fe42 466aa62 d989cc1 c0c8ce5 98f6e6f f324e70 c65f3a3 0e7c78f | `TestQueueLimitReportsWhatWasDropped`, `TestQueueLimitInBytes`, `TestObservesWhileBacklogIsSent` |  |
+| 0.7-07 | 재전송 처리 | PASS | 213d6e9 d9a3393 c62d396 ec99395 d989cc1 | `TestLostConfirmationStoresOnce`, `scripts/hub-scenario.sh` |  |
+| 0.7-08 | 연결 상태 | PASS | 4eb0edc 875aee4 cfba0e6 ec99395 8bb97fc 9a13a5e | `TestClassify`, `TestReportsAreStoredOnce` |  |
+| 0.7-09 | 자원 제한 | PASS | 2a34e7c d9a3393 a399944 1ac3209 9a13a5e | `TestLimitsArePerDevice`, `TestByteLimit`, `TestConnectionsArePerDevice`, `TestEnrollmentLimits` |  |
+| 0.7-10 | 등록 감사 | PASS | 213d6e9 2a34e7c cfba0e6 3b03ab2 6905baa 2cfb2b5 9a13a5e 5734e74 | `TestCodeWorksOnce`, `TestAuditSurvivesTornLine` |  |
 
 ## v0.8
 

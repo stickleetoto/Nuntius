@@ -308,6 +308,12 @@ func (a *App) nodeImport(ctx context.Context, args []string, jsonMode bool) erro
 				fmt.Fprintf(a.out, "  New device registered. Change its name with: nuntius node rename %q <name>\n", r.Alias)
 			}
 		}
+		for _, r := range imported {
+			if r.AheadSeconds > 0 {
+				fmt.Fprintf(a.err, "Warning: %s is dated %s after this computer's clock and stays the latest observation of %q until then.\n  Check both clocks. To remove it: nuntius node forget %q --observation %s\n",
+					r.ObservationID, time.Duration(r.AheadSeconds)*time.Second, r.Alias, r.Alias, r.ObservationID)
+			}
+		}
 		a.printRetention(imported...)
 		for _, f := range failed {
 			fmt.Fprintf(a.err, "%s: %s\n", escapeControl(f.File, ""), escapeControl(f.Error, ""))

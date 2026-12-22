@@ -24,6 +24,8 @@ const (
 	MaxObservationBytes = 256 << 10
 	maxObservedLinks    = 256
 	maxObservedText     = 256
+	// Clocks without time synchronization, as on a Raspberry Pi, drift by minutes.
+	maxClockLead = 10 * time.Minute
 )
 
 // EncodeObservation returns the exchange file contents.
@@ -329,6 +331,8 @@ type ImportResult struct {
 	Registered bool `json:"registered"`
 	// Removed counts older observations that retention deleted for this one.
 	Removed int `json:"removed_old,omitempty"`
+	// AheadSeconds is set when the observation is dated clearly after now.
+	AheadSeconds int64 `json:"ahead_seconds,omitempty"`
 }
 
 // Import registers an unknown device under alias, or under a name derived from
@@ -356,6 +360,9 @@ func (s ImportService) Import(ctx context.Context, o model.Observation, alias st
 	result.Alias = node.Alias
 	added, removed, err := s.Observations.SaveObservation(ctx, o)
 	result.Removed = removed
+	if ahead := o.ObservedAt.Sub(s.Nodes.now()); err == nil && ahead > maxClockLead {
+		result.AheadSeconds = int64(ahead / time.Second)
+	}
 	result.Duplicate = err == nil && !added
 	return result, err
 }

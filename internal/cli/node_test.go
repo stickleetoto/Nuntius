@@ -385,6 +385,20 @@ func TestForgetDeletesOnlyWhatWasConfirmed(t *testing.T) {
 	d.run(t, "node", "observe")
 }
 
+func TestImportWarnsAboutFutureObservation(t *testing.T) {
+	for ahead, warn := range map[time.Duration]bool{3 * time.Hour: true, 5 * time.Minute: false, -3 * time.Hour: false} {
+		pi := newDevice(t, hostState("linux", "arm64", 1500, time.Now().Add(ahead)))
+		path := filepath.Join(t.TempDir(), "pi.json")
+		pi.run(t, "node", "add", "pi")
+		pi.run(t, "node", "export", "--out", path)
+		reader := newDevice(t, model.NetworkState{})
+		reader.run(t, "node", "import", path)
+		if got := strings.Contains(reader.err.String(), "node forget"); got != warn {
+			t.Errorf("%s: %q", ahead, reader.err)
+		}
+	}
+}
+
 func TestNodeCommandErrors(t *testing.T) {
 	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
 	for _, args := range [][]string{

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -438,5 +439,26 @@ func TestAddresses(t *testing.T) {
 		if got, err := withPort(given, DefaultEnrollPort); got != want || (err != nil) != (want == "") {
 			t.Errorf("%q: %q %v", given, got, err)
 		}
+	}
+}
+
+func TestUnreadableEntryIsKept(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs file modes")
+	}
+	h := startHub(t, 90)
+	d := h.device("pi")
+	o, _ := d.agent.Capture(ctx)
+	if err := d.agent.Store.enqueue(ctx, o, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(d.agent.Store.queue().Path)
+	name := d.agent.Store.queue().Path + "/" + entries[0].Name()
+	if err := os.Chmod(name, 0); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.agent.Once(ctx)
+	if _, err := os.Stat(name); err != nil {
+		t.Fatal("deleted without being sent: ", d.log)
 	}
 }

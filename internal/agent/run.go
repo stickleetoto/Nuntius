@@ -11,9 +11,11 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/http"
+	"os"
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
 	"nuntius/internal/hubapi"
 	"nuntius/internal/pki"
 	"nuntius/internal/storage/records"
@@ -345,6 +347,12 @@ func (a *Agent) sendBatch(ctx context.Context, keys []records.Key) ([]records.Ke
 	size := 0
 	for _, key := range keys {
 		raw, err := records.Read[json.RawMessage](queue, key)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil && !errors.As(err, new(*port.DamagedError)) {
+			return nil, err // may work next time, so the entry must stay
+		}
 		if err != nil {
 			// A damaged entry can never be sent. Count it instead of stopping.
 			a.reject("queued entry is damaged: " + key.ID)

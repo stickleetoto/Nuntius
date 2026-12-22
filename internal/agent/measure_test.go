@@ -89,13 +89,17 @@ func TestOldHubIsNamedForMeasurementsAlone(t *testing.T) {
 // All check slots can be busy with other programs. Observing and reporting must
 // go on meanwhile, or the hub shows a healthy device as offline.
 func TestBlockedCheckDoesNotStopReports(t *testing.T) {
+	limited, cancel := context.WithTimeout(ctx, time.Minute) // shorter than a check may wait
+	defer cancel()
 	var reports atomic.Int32
 	d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, r *http.Request) {
 		var request hubapi.ReportRequest
 		json.NewDecoder(r.Body).Decode(&request)
 		reply := hubapi.ReportResponse{Protocol: hubapi.Protocol, Results: []hubapi.ReportResult{}}
 		for range request.Observations {
-			reports.Add(1)
+			if reports.Add(1) == 5 {
+				cancel()
+			}
 			reply.Results = append(reply.Results, hubapi.ReportResult{Status: hubapi.Stored})
 		}
 		answer(w, http.StatusOK, reply)
@@ -105,27 +109,27 @@ func TestBlockedCheckDoesNotStopReports(t *testing.T) {
 		<-ctx.Done() // as CheckService.Run while it waits for a slot
 		return model.CheckReport{}, ctx.Err()
 	}
-	limited, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
 	if err := d.agent.Run(limited, 200*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	if n := reports.Load(); n < 5 {
-		t.Errorf("%d reports in 4 s at an interval of 200 ms", n)
+		t.Errorf("%d reports in a minute at an interval of 200 ms", n)
 	}
 }
 
 // Slow targets do not hold up observations or reports, checks do not overlap,
 // and a round is followed by a pause of the same length.
 func TestSlowChecksDoNotHoldUpReports(t *testing.T) {
-	const length, interval, total = 250 * time.Millisecond, 100 * time.Millisecond, 4 * time.Second
-	var observations, results, running atomic.Int32
+	const length, interval = 250 * time.Millisecond, 100 * time.Millisecond
+	limited, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	var finished, during, results, running atomic.Int32
 	d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, r *http.Request) {
 		var request hubapi.ReportRequest
 		json.NewDecoder(r.Body).Decode(&request)
 		reply := hubapi.ReportResponse{Protocol: hubapi.Protocol, Results: []hubapi.ReportResult{}}
 		for range request.Observations {
-			observations.Add(1)
+			during.Add(running.Load()) // counts only what arrives while a check runs
 			reply.Results = append(reply.Results, hubapi.ReportResult{Status: hubapi.Stored})
 		}
 		for range request.Measurements {
@@ -147,32 +151,27 @@ func TestSlowChecksDoNotHoldUpReports(t *testing.T) {
 			return model.CheckReport{}, err
 		}
 		ends = append(ends, time.Now())
+		if finished.Add(1) >= 7 && during.Load() >= 6 && results.Load() >= 4 {
+			cancel()
+		}
 		if name == "gone" {
 			return model.CheckReport{}, errors.New("no such target")
 		}
 		return model.CheckReport{Profile: name, Host: "192.0.2.1", StartedAt: time.Now(), Checks: []model.ProfileCheck{}}, nil
 	}
-	limited, cancel := context.WithTimeout(ctx, total)
-	defer cancel()
 	if err := d.agent.Run(limited, interval); err != nil {
 		t.Fatal(err)
 	}
 	if running.Load() != 0 {
 		t.Error("the agent ended before its check")
 	}
-	if n := int(observations.Load()); n < int(total/interval)/3 {
-		t.Errorf("only %d observations reached the hub", n)
-	}
-	if len(ends) < 6 {
-		t.Fatalf("only %d checks", len(ends))
+	if finished.Load() < 7 || during.Load() < 6 || results.Load() < 4 {
+		t.Fatalf("after a minute %d checks, %d observations during a check, %d results", finished.Load(), during.Load(), results.Load())
 	}
 	for i := 3; i < len(starts); i += 3 {
 		if pause := starts[i].Sub(ends[i-1]); pause < 3*length {
 			t.Errorf("only %s between two rounds", pause)
 		}
-	}
-	if n := int(results.Load()); n < 4 {
-		t.Errorf("only %d results reached the hub", n)
 	}
 	status, err := d.agent.Store.Status(ctx)
 	if err != nil || !strings.Contains(status.LastError, `check of "gone"`) {

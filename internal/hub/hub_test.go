@@ -593,6 +593,78 @@ func TestConnectionsArePerDevice(t *testing.T) {
 	}
 }
 
+func TestRepeatedRefusalsAreCounted(t *testing.T) {
+	store := hubstore.New(t.TempDir())
+	a := &auditor{store: store, log: t.Logf, groups: map[string]*refusals{}}
+	start := time.Now()
+	refuse := func(n int, at time.Duration) {
+		for range n {
+			a.refuse(model.AuditEntry{Time: start.Add(at), Action: ActionReport, NodeID: "node-1", Reason: hubapi.CodeRevoked})
+		}
+	}
+	// written returns the number of entries and of the refusals they stand for.
+	written := func() (entries, total int) {
+		t.Helper()
+		list, err := store.Audit(ctx, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range list {
+			total += 1 + e.Repeated
+		}
+		return len(list), total
+	}
+	expect := func(what string, entries, total int) {
+		t.Helper()
+		if e, n := written(); e != entries || n != total {
+			t.Fatalf("%s: %d entries for %d refusals, want %d for %d", what, e, n, entries, total)
+		}
+	}
+	refuse(5, 0)
+	expect("at once", 1, 1)
+	a.flush(start.Add(30*time.Second), false)
+	expect("too early", 1, 1)
+	a.flush(start.Add(time.Minute), false)
+	expect("after a minute", 2, 5)
+	refuse(3, 90*time.Second)
+	a.flush(start.Add(2*time.Minute), false)
+	expect("the wait grows", 2, 5)
+	a.flush(start.Add(3*time.Minute), false)
+	expect("after two more minutes", 3, 8)
+	refuse(2, 4*time.Minute)
+	a.refuse(model.AuditEntry{Time: start, Action: ActionReport, NodeID: "node-2", Reason: hubapi.CodeRevoked})
+	expect("another device", 4, 9)
+	a.flush(start.Add(4*time.Minute), true)
+	expect("shutdown", 5, 11)
+
+	a.flush(start.Add(20*time.Minute), false)
+	if len(a.groups) != 0 {
+		t.Fatal("quiet groups stay in memory")
+	}
+}
+
+func TestShutdownWritesRepeatedRefusals(t *testing.T) {
+	store := hubstore.New(t.TempDir())
+	if _, err := (Admin{Store: store}).Init(ctx, nil, DefaultCertDays); err != nil {
+		t.Fatal(err)
+	}
+	server, err := New(ctx, Options{Store: store, Listen: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		server.audit.refuse(model.AuditEntry{Time: time.Now(), Action: ActionReport, Reason: hubapi.CodeRevoked})
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := server.Run(stopped); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := store.Audit(ctx, 1); err != nil || entries[0].Repeated != 1 {
+		t.Fatal(entries, err)
+	}
+}
+
 func TestBadRequests(t *testing.T) {
 	h := startHub(t, Limits{RequestsPerMinute: 600, BytesPerMinute: 64 << 20, EnrollPerMinute: 60})
 	d := h.mustEnroll("pi")

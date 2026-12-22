@@ -24,4 +24,4 @@
 
 Devices send [basic observations](../protocol/observation-v1.md). They contain no addresses, host names, Wi-Fi names, ports or processes. The hub sees the source address of each connection. It stores the address only in audit entries for enrollments, renewals and refusals.
 
-`hub audit` shows who did what: `local:<account>` for commands, `code:<id>` or `node:<id>` for devices. Codes, keys and certificates are never written there. Equal refusals within ten minutes become one entry with a count. The files rotate at 4 MiB and five are kept.
+`hub audit` shows who did what: `local:<account>` for commands, `code:<id>` or `node:<id>` for devices. Codes, keys and certificates are never written there. The first of several equal refusals is written at once. The others become one entry with a count after a minute, then every two, four, eight and ten minutes, so a crash loses at most that much. The files rotate at 4 MiB and five are kept.

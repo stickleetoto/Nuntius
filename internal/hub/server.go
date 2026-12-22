@@ -100,7 +100,7 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		enrollments: newLimiter(o.Limits.EnrollPerMinute, o.Limits.EnrollPerMinute),
 		connections: &deviceSlots{open: map[string]int{}, max: maxDeviceConnections},
 	}
-	s.audit = &auditor{store: o.Store, log: s.log, every: 10 * time.Minute, pending: map[string]*pendingRefusal{}}
+	s.audit = &auditor{store: o.Store, log: s.log, groups: map[string]*refusals{}}
 	if s.now().After(authority.Certificate.NotAfter) {
 		return nil, errors.New("the hub authority has expired")
 	}
@@ -190,6 +190,9 @@ func (s *Server) Run(ctx context.Context) error {
 	for i, server := range servers {
 		go func() { failed <- server.Serve(listeners[i]) }()
 	}
+	background, stop := context.WithCancel(ctx)
+	defer stop()
+	go s.audit.run(background, s.now)
 	var err error
 	select {
 	case <-ctx.Done():
@@ -202,7 +205,7 @@ func (s *Server) Run(ctx context.Context) error {
 			server.Close()
 		}
 	}
-	s.audit.flush()
+	s.audit.flush(s.now(), true)
 	return err
 }
 

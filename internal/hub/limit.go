@@ -153,25 +153,34 @@ func (d *deviceSlots) release(id string) {
 type auditor struct {
 	store *hubstore.Store
 	log   func(format string, args ...any)
-	every time.Duration
 
-	mu      sync.Mutex
-	pending map[string]*pendingRefusal
+	mu     sync.Mutex
+	groups map[string]*refusals
 }
 
-type pendingRefusal struct {
-	entry   model.AuditEntry
+// refusals counts equal refusals after the last one that was written.
+type refusals struct {
+	latest  model.AuditEntry
+	count   int
 	written time.Time
-	repeats int
+	wait    time.Duration
 }
 
-const maxPendingRefusals = 1000
+const (
+	maxRefusalGroups = 1000
+	// Repeats are written after one minute, then at growing distances. A crash
+	// loses only what came in since.
+	minRepeatWait = time.Minute
+	maxRepeatWait = 10 * time.Minute
+)
 
-func (a *auditor) write(entry model.AuditEntry) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := a.store.AppendAudit(ctx, entry); err != nil {
-		a.log("audit entry %s/%s was not written: %v", entry.Action, entry.Outcome, err)
+func (a *auditor) write(entries ...model.AuditEntry) {
+	for _, entry := range entries {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := a.store.AppendAudit(ctx, entry); err != nil {
+			a.log("audit entry %s/%s was not written: %v", entry.Action, entry.Outcome, err)
+		}
+		cancel()
 	}
 }
 
@@ -179,46 +188,61 @@ func (a *auditor) refuse(entry model.AuditEntry) {
 	entry.Outcome = OutcomeRefused
 	key := entry.Action + "|" + entry.NodeID + "|" + entry.Reason + "|" + entry.Remote
 	a.mu.Lock()
-	p := a.pending[key]
-	if p != nil && entry.Time.Sub(p.written).Abs() < a.every {
-		p.repeats++
-		p.entry = entry
+	if g := a.groups[key]; g != nil {
+		g.latest = entry
+		g.count++
 		a.mu.Unlock()
 		return
 	}
-	var evicted []model.AuditEntry
-	if p == nil {
-		if len(a.pending) >= maxPendingRefusals {
-			evicted = a.drain()
-		}
-		p = &pendingRefusal{}
-		a.pending[key] = p
+	var entries []model.AuditEntry
+	if len(a.groups) >= maxRefusalGroups {
+		entries = a.collect(entry.Time, true)
+		clear(a.groups)
 	}
-	entry.Repeated, p.repeats, p.entry, p.written = p.repeats, 0, entry, entry.Time
+	a.groups[key] = &refusals{written: entry.Time, wait: minRepeatWait}
 	a.mu.Unlock()
-	for _, e := range append(evicted, entry) {
-		a.write(e)
-	}
+	a.write(append(entries, entry)...)
 }
 
-// drain returns grouped refusals that were not written yet. The caller holds mu.
-func (a *auditor) drain() []model.AuditEntry {
-	var out []model.AuditEntry
-	for key, p := range a.pending {
-		if p.repeats > 0 {
-			p.entry.Repeated = p.repeats
-			out = append(out, p.entry)
+// flush writes repeats that waited long enough, or all of them.
+func (a *auditor) flush(now time.Time, all bool) {
+	a.mu.Lock()
+	entries := a.collect(now, all)
+	a.mu.Unlock()
+	a.write(entries...)
+}
+
+// collect returns one entry per due group and forgets quiet groups. The caller
+// holds mu.
+func (a *auditor) collect(now time.Time, all bool) (out []model.AuditEntry) {
+	for key, g := range a.groups {
+		// Abs keeps the entries coming when the clock was set back.
+		age := now.Sub(g.written).Abs()
+		if g.count == 0 {
+			if age >= maxRepeatWait {
+				delete(a.groups, key)
+			}
+			continue
 		}
-		delete(a.pending, key)
+		if !all && age < g.wait {
+			continue
+		}
+		g.latest.Repeated = g.count - 1
+		out = append(out, g.latest)
+		g.count, g.written, g.wait = 0, now, min(2*g.wait, maxRepeatWait)
 	}
 	return out
 }
 
-func (a *auditor) flush() {
-	a.mu.Lock()
-	entries := a.drain()
-	a.mu.Unlock()
-	for _, entry := range entries {
-		a.write(entry)
+func (a *auditor) run(ctx context.Context, now func() time.Time) {
+	ticker := time.NewTicker(minRepeatWait)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.flush(now(), false)
+		}
 	}
 }

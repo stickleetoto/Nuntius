@@ -31,7 +31,7 @@ nuntius hub configure          # shows what a start without options uses
 
 `--no-enroll` closes the enrollment port. Restart the service afterwards.
 
-Options that you add to a registration by hand work too. If `service status` says that a registration names no Nuntius program, an update does not restart that service.
+Options that you add to a registration by hand work too. If `service status` says that a registration was edited, Nuntius cannot read its program and state directory. An update then restarts the service, but neither checks nor saves its settings.
 
 ## Linux
 

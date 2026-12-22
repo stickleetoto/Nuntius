@@ -130,7 +130,7 @@ func (a *App) serviceStatus(ctx context.Context, manager osservice.Manager, role
 		case s.Running:
 			fmt.Fprintf(a.out, "%-6s running, process %d\n", s.Role, s.PID)
 			if s.Executable == "" {
-				fmt.Fprintln(a.out, "       its registration names no Nuntius program, so an update cannot restart it")
+				fmt.Fprintln(a.out, "       its registration was edited, so an update restarts it but does not save its settings")
 			}
 		case s.ExitCode == osservice.ExitRefused:
 			fmt.Fprintf(a.out, "%-6s stopped, refused permanently and not restarted\n", s.Role)

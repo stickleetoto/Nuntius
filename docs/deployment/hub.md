@@ -61,7 +61,7 @@ nuntius agent run
 | `uncertain` | in the future, because the clock of the hub was set back |
 | `never_reported` | never |
 
-`nuntius agent status` on the device shows the queue and the last problem. Without a connection a device keeps up to 2,016 observations or 16 MiB, then drops the oldest and shows how many and from when.
+`nuntius agent status` on the device shows the queue and the last problem. Without a connection a device keeps up to 2,016 observations or 16 MiB, then drops the oldest and shows how many and from when. Observations that a full disk did not take count as dropped too.
 
 ## Remove or replace a device
 

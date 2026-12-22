@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -292,6 +293,66 @@ func TestQueueLimitReportsWhatWasDropped(t *testing.T) {
 	keys, _ := s.pending()
 	if len(keys) != maxQueued || keys[len(keys)-1].ID != o.ID {
 		t.Fatal(len(keys))
+	}
+}
+
+func TestObservationWithoutDiskSpaceCountsAsDropped(t *testing.T) {
+	s := NewStore(t.TempDir())
+	start := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	add := func(minute int) error {
+		return s.enqueue(ctx, model.Observation{ID: service.NewID("obs")}, start.Add(time.Duration(minute)*time.Minute))
+	}
+	// A file in place of the queue folder and a folder in place of the counter
+	// fail like a full disk.
+	if err := errors.Join(os.MkdirAll(s.path("dropped.json/x"), 0o700), os.WriteFile(s.path("queue"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if add(0) == nil {
+		t.Fatal("not stored, but no error")
+	}
+	if err := os.RemoveAll(s.path("dropped.json")); err != nil {
+		t.Fatal(err)
+	}
+	if add(1) == nil {
+		t.Fatal("not stored, but no error")
+	}
+	if err := os.Remove(s.path("queue")); err != nil {
+		t.Fatal(err)
+	}
+	if err := add(2); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := s.Dropped()
+	if err != nil || dropped.Count != 2 || !dropped.First.Equal(start) || !dropped.Last.Equal(start.Add(time.Minute)) {
+		t.Fatal(dropped, err)
+	}
+	if n, err := s.Queued(); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestQueueLimitInBytes(t *testing.T) {
+	s := NewStore(t.TempDir())
+	start := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	if err := os.MkdirAll(s.queue().Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const large = maxQueueBytes / 4
+	for i := range 4 {
+		name := start.Add(time.Duration(i)*time.Minute).Format("20060102T150405.000000000Z") + "-" + service.NewID("obs") + ".json"
+		if err := os.WriteFile(filepath.Join(s.queue().Path, name), make([]byte, large), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.enqueue(ctx, model.Observation{ID: service.NewID("obs")}, start.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := s.Dropped()
+	if err != nil || dropped.Count != 1 || !dropped.First.Equal(start) {
+		t.Fatal(dropped, err)
+	}
+	if n, err := s.Queued(); err != nil || n != 4 {
+		t.Fatal(n, err)
 	}
 }
 

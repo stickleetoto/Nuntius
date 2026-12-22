@@ -112,7 +112,7 @@ func (a *App) agentStatus(ctx context.Context, args []string, jsonMode bool) err
 	}
 	fmt.Fprintf(a.out, "Last confirmed report: %s\nWaiting to be sent: %d\n", last, s.Queued)
 	if s.Dropped.Count > 0 {
-		fmt.Fprintf(a.out, "Dropped because the queue was full: %d, collected from %s to %s\n",
+		fmt.Fprintf(a.out, "Dropped because the queue or disk was full: %d, collected from %s to %s\n",
 			s.Dropped.Count, s.Dropped.First.Local().Format(time.RFC3339), s.Dropped.Last.Local().Format(time.RFC3339))
 	}
 	if s.Rejected > 0 {

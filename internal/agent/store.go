@@ -66,7 +66,7 @@ func newIdentity(key crypto.PrivateKey, certificate *x509.Certificate) (string, 
 	return string(data), err
 }
 
-// Dropped counts observations that the queue could not keep.
+// Dropped counts observations that the queue or the disk had no room for.
 type Dropped struct {
 	Count int       `json:"count"`
 	First time.Time `json:"first_at"`
@@ -85,7 +85,12 @@ type Report struct {
 }
 
 // Store keeps the agent state below the Nuntius state root.
-type Store struct{ dir string }
+type Store struct {
+	dir string
+	// uncounted holds losses that could not be saved yet, usually because the
+	// disk is full. The next observation tries again.
+	uncounted []records.Key
+}
 
 func NewStore(root string) *Store { return &Store{dir: filepath.Join(root, "agent")} }
 
@@ -164,21 +169,32 @@ func (s *Store) enqueue(ctx context.Context, o model.Observation, now time.Time)
 		return err
 	}
 	defer release()
+	lost, err := s.insert(ctx, o, now)
+	s.uncounted = append(s.uncounted, lost...)
+	return errors.Join(err, s.countDropped())
+}
+
+// insert returns the entries that are gone afterwards. That is the new one if
+// it cannot be stored.
+func (s *Store) insert(ctx context.Context, o model.Observation, now time.Time) ([]records.Key, error) {
 	queue := s.queue()
+	at := now.UTC()
 	keys, err := queue.Keys()
 	if err != nil {
-		return err
+		return []records.Key{{At: at, ID: o.ID}}, err
 	}
-	at := now.UTC()
 	if len(keys) > 0 && !at.After(keys[0].At) {
 		at = keys[0].At.Add(1) // keep the order when the clock is set back
 	}
 	added := records.Key{At: at, ID: o.ID}
 	result, err := queue.Add(ctx, added, o)
-	if err != nil {
-		return err
-	}
 	removed := result.Removed
+	if err != nil && !result.Added && ctx.Err() == nil {
+		return []records.Key{added}, err
+	}
+	if err != nil {
+		return removed, err
+	}
 	keys = append([]records.Key{added}, keys[:len(keys)-len(removed)]...)
 	total := int64(0)
 	for i, key := range keys {
@@ -187,24 +203,24 @@ func (s *Store) enqueue(ctx context.Context, o model.Observation, now time.Time)
 		}
 		for _, old := range keys[i:] {
 			if err := queue.Remove(old); err != nil {
-				return err
+				return removed, err
 			}
 			removed = append(removed, old)
 		}
 		break
 	}
-	return s.countDropped(removed)
+	return removed, nil
 }
 
-func (s *Store) countDropped(keys []records.Key) error {
-	if len(keys) == 0 {
+func (s *Store) countDropped() error {
+	if len(s.uncounted) == 0 {
 		return nil
 	}
 	dropped, err := s.Dropped()
 	if err != nil {
 		return err
 	}
-	for _, key := range keys {
+	for _, key := range s.uncounted {
 		if dropped.Count == 0 || key.At.Before(dropped.First) {
 			dropped.First = key.At
 		}
@@ -213,7 +229,11 @@ func (s *Store) countDropped(keys []records.Key) error {
 		}
 		dropped.Count++
 	}
-	return s.write("dropped.json", dropped)
+	if err := s.write("dropped.json", dropped); err != nil {
+		return err
+	}
+	s.uncounted = nil
+	return nil
 }
 
 func (s *Store) Dropped() (Dropped, error) {

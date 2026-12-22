@@ -80,3 +80,21 @@ If `agent enroll` ends without an answer from the hub, run it again with the sam
 ## Back up
 
 Copy the `hub` folder below the Nuntius directory while the hub is stopped. It contains `authority.pem`, the private key of the hub. Whoever has it can pretend to be your hub.
+
+## Restore a backup
+
+An older backup does not know what happened since:
+
+| Since the backup | After restoring it |
+| --- | --- |
+| A device was revoked | It can report again |
+| A code was used or cancelled | It works again until its original expiry, at most 24 hours after it was made |
+| A device renewed its certificate or enrolled again | The hub refuses it, and `agent run` ends with exit code 78 |
+| A device was enrolled | The hub does not know it, with the same result |
+| Reports and audit entries arrived | They are missing |
+
+Keep a copy of the replaced `hub` folder if it is still readable, because its audit trail lists the revocations. Then, before you start the hub again:
+
+1. Repeat every revocation with `nuntius hub revoke <device>`. This works while the hub is stopped and also cancels codes made for that device.
+2. Start with `nuntius hub serve --no-enroll` until all codes from the backup have expired.
+3. Let refused devices return with `nuntius hub code --node <device>`, or `nuntius hub code <name>` for one that the hub does not know, and `nuntius agent enroll <hub> --replace` on the device. It keeps the observations that still wait.

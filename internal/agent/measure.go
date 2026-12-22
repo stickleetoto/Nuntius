@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,28 +17,51 @@ const MaxChecks = 8
 
 const oldHub = "this hub is older than v0.8 and cannot store measurements"
 
-// measure runs the approved targets one after the other. One that fails does
-// not stop the rest, and an unfinished one is not sent.
-func (a *Agent) measure(ctx context.Context) error {
-	var failed []error
-	for _, name := range a.Checks {
-		report, err := a.Check(ctx, name)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err == nil {
-			var credentials Credentials
-			if credentials, err = a.Store.Credentials(); err == nil {
-				m := service.BuildMeasurement(credentials.NodeID, report)
-				err = a.Store.enqueueEntry(ctx, m.ID, m, a.Now())
-			}
-		}
-		if err != nil {
-			failed = append(failed, fmt.Errorf("check of %q: %w", name, err))
+// measure runs one approved target and queues the result. An unfinished one is
+// not sent.
+func (a *Agent) measure(ctx context.Context, name string) error {
+	report, err := a.Check(ctx, name)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err == nil {
+		var credentials Credentials
+		if credentials, err = a.Store.Credentials(); err == nil {
+			m := service.BuildMeasurement(credentials.NodeID, report)
+			err = a.Store.enqueueEntry(ctx, m.ID, m, a.Now())
 		}
 	}
-	return errors.Join(failed...)
+	if err != nil {
+		return fmt.Errorf("check of %q: %w", name, err)
+	}
+	return nil
 }
+
+// checkRound is one pass over all targets.
+type checkRound struct {
+	next    int
+	failed  []error
+	started time.Time
+	pause   time.Time
+}
+
+// start begins a round unless the last one is still running or ended recently.
+func (r *checkRound) start(now time.Time, checks int) {
+	if r.next == checks && !now.Before(r.pause) {
+		*r = checkRound{started: now}
+	}
+}
+
+func (r *checkRound) add(err error) {
+	r.next++
+	if err != nil {
+		r.failed = append(r.failed, err)
+	}
+}
+
+// finish keeps slow targets from being measured without a break: the pause is
+// at least as long as the round was.
+func (r *checkRound) finish(now time.Time) { r.pause = now.Add(now.Sub(r.started)) }
 
 func isMeasurement(key records.Key) bool {
 	return strings.HasPrefix(key.ID, service.MeasurementIDPrefix+"-")

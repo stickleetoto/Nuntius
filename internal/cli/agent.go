@@ -17,7 +17,7 @@ import (
 
 const agentUsage = `usage:
   nuntius agent enroll <hub> [--report-address ADDR] [--replace]
-  nuntius agent run [--interval 5m | --once] [--check TARGET[,TARGET]]
+  nuntius agent run [--interval 5m] [--once] [--check TARGET[,TARGET]]
   nuntius agent configure [--interval 5m] [--check TARGET[,TARGET]]
   nuntius agent status`
 
@@ -74,7 +74,7 @@ func (a *App) agentRun(ctx context.Context, args []string, _ bool) error {
 	if err != nil {
 		return err
 	}
-	if len(o.args) != 0 || o.flags["--once"] && o.values["--interval"] != "" {
+	if len(o.args) != 0 {
 		return errors.New(agentUsage)
 	}
 	var settings agent.Settings
@@ -97,7 +97,7 @@ func (a *App) agentRun(ctx context.Context, args []string, _ bool) error {
 		}}
 	}
 	if o.flags["--once"] {
-		return refusal(runner().Once(ctx))
+		return refusal(runner().Once(ctx, settings.Interval()))
 	}
 	return a.runRole(ctx, osservice.Agent, func(ctx context.Context) error { return refusal(runner().Run(ctx, settings.Interval())) })
 }
@@ -204,7 +204,7 @@ func (a *App) agentStatus(ctx context.Context, args []string, jsonMode bool) err
 	}
 	fmt.Fprintf(a.out, "Last confirmed report: %s\nWaiting to be sent: %d\n", last, s.Queued)
 	if s.Dropped.Count > 0 {
-		fmt.Fprintf(a.out, "Dropped because the queue was full: %d, collected from %s to %s\n",
+		fmt.Fprintf(a.out, "Dropped because the queue or disk was full: %d, collected from %s to %s\n",
 			s.Dropped.Count, s.Dropped.First.Local().Format(time.RFC3339), s.Dropped.Last.Local().Format(time.RFC3339))
 	}
 	if s.Rejected > 0 {

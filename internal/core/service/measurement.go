@@ -108,8 +108,8 @@ func DecodeMeasurement(data []byte) (model.Measurement, error) {
 
 var (
 	measuredStatuses = []model.CheckStatus{model.CheckPass, model.CheckFail, model.CheckSkipped, model.CheckDegraded}
-	measuredOutcomes = []model.DNSOutcome{model.DNSAnswered, model.DNSEmpty, model.DNSNoName, model.DNSServFail, model.DNSRefused, model.DNSOtherCode, model.DNSTimeout, model.DNSUnreachable, model.DNSMalformed}
-	measuredReasons  = []string{"", model.ReasonNoReply, model.ReasonPacketLoss, model.ReasonUnparsed, model.ReasonNotReached, model.ReasonRefused, model.ReasonTimeout, model.ReasonUnreachable, model.ReasonResolversVary, model.ReasonNoAnswer, model.ReasonNotResolved, model.ReasonNoFamily, model.ReasonTimeLimit, model.ReasonCancelled, model.ReasonProbeFailed}
+	measuredOutcomes = []model.DNSOutcome{model.DNSAnswered, model.DNSEmpty, model.DNSNoName, model.DNSServFail, model.DNSRefused, model.DNSOtherCode, model.DNSTimeout, model.DNSUnreachable, model.DNSTruncated, model.DNSMalformed}
+	measuredReasons  = []string{"", model.ReasonNoReply, model.ReasonPacketLoss, model.ReasonUnparsed, model.ReasonNotReached, model.ReasonRefused, model.ReasonTimeout, model.ReasonUnreachable, model.ReasonResolversVary, model.ReasonPartialAnswer, model.ReasonNoAnswer, model.ReasonBadAddress, model.ReasonNotResolved, model.ReasonNoFamily, model.ReasonTimeLimit, model.ReasonCancelled, model.ReasonProbeFailed}
 )
 
 func validMeasuredCheck(c model.MeasuredCheck) error {
@@ -229,7 +229,7 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement) (model.De
 			for _, answer := range check.DNS {
 				var value *float64
 				switch answer.Outcome {
-				case model.DNSTimeout, model.DNSUnreachable, model.DNSMalformed:
+				case model.DNSTimeout, model.DNSUnreachable, model.DNSTruncated, model.DNSMalformed:
 				default:
 					value = &answer.DurationMS
 				}
@@ -239,7 +239,7 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement) (model.De
 				}
 				add(metric, value)
 			}
-			if strings.HasPrefix(check.Check, model.TargetCheckTCPPrefix) && check.Status != model.CheckSkipped && check.Reason != model.ReasonNotResolved && check.Reason != model.ReasonNoFamily {
+			if strings.HasPrefix(check.Check, model.TargetCheckTCPPrefix) && check.Status != model.CheckSkipped && check.Reason != model.ReasonNotResolved && check.Reason != model.ReasonNoFamily && check.Reason != model.ReasonBadAddress {
 				add(check.Check, check.TCPMS)
 			}
 			if check.Ping != nil {

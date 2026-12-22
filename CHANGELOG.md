@@ -30,8 +30,11 @@
 
 ### Changed
 
-- At most four measurements run at the same time per device. `ping`, `trace` and `path` therefore need a writable Nuntius directory.
-- `ping` and `trace` fail for a host name that does not resolve. Before, all samples were reported as lost.
+- At most four measurements run at the same time per device. With a read-only Nuntius directory, `ping`, `trace` and `path` warn and run without this limit.
+- `ping`, `trace` and `path` fail for a host name that does not resolve. Before, all samples were reported as lost.
+- `loss_percent` is `null` when no ping output was understood. It was 0 or 100.
+- The `error` texts of ping samples name the cause.
+- A registered name that resolves to a multicast, broadcast or unspecified address is not measured.
 - Human `ping` output shows jitter on its own line with its sample count.
 
 ### Fixed
@@ -41,6 +44,8 @@
 - `<1ms`, a true 0 ms and a missing reply are no longer mixed up. New fields: `status`, `rtt_below_ms`, `responder`.
 - Ping and traceroute output is read by structure, so other system languages work.
 - A probe that a timeout or Ctrl+C interrupted is no longer counted as loss. The result is marked `incomplete`.
+- MCP `notifications/cancelled` stops the running or waiting request. Closing the input still lets piped requests finish.
+- Closing the terminal (SIGHUP) stops running probes.
 - Stopping a measurement also ends the child processes of the system commands.
 
 ### Compatibility
@@ -53,8 +58,11 @@
 
 - `hub init`, `hosts`, `code`, `serve`, `nodes`, `revoke` and `audit` run a private hub that collects basic observations. It listens on loopback unless you add `--allow-remote`.
 - `agent enroll`, `run` and `status` connect a device with a one-time code and report at an interval. Each device has its own certificate, which renews by itself.
-- Observations wait in a bounded queue while the hub is unreachable. The hub stores each one once, even when a confirmation is lost.
-- The hub limits requests per device and records enrollments, renewals, revocations and refusals.
+- Observations wait in a bounded queue while the hub is unreachable, and the device keeps observing while a backlog is sent. The hub stores each one once, even when a confirmation is lost. Only an explicit rejection removes an unconfirmed one.
+- `agent run --once --interval 1h` suits schedulers: it sends everything that waits and tells the hub when to expect the next report.
+- When the answer to `agent enroll` is lost, the same code works again on the same device until it expires. With `--replace` the old certificate works until the new one is used.
+- Revoking a device ends its certificate and cancels unused codes made for it.
+- The hub limits requests, bytes and connections per device and enrollments per source address. It records enrollments, renewals, revocations, host changes and refusals.
 - MCP tool `nuntius_hub_nodes`, read-only.
 
 ### Compatibility

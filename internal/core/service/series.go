@@ -27,6 +27,9 @@ func CompareSeries(a, b model.DeviceSeries) model.SeriesComparison {
 	if *a.ClockError < 0 || *b.ClockError < 0 || !validPoints(a.Points) || !validPoints(b.Points) {
 		return refuse(model.SeriesInvalid)
 	}
+	if *a.ClockError > maxClockError || *b.ClockError > maxClockError {
+		return refuse(model.SeriesClockUnknown)
+	}
 	out.ClockError = *a.ClockError + *b.ClockError
 	pointsA, pointsB := onCommonClock(a), onCommonClock(b)
 	from, to := pointsA[0].At, pointsA[len(pointsA)-1].At
@@ -37,7 +40,7 @@ func CompareSeries(a, b model.DeviceSeries) model.SeriesComparison {
 		to = last
 	}
 	from, to = from.Add(out.ClockError), to.Add(-out.ClockError)
-	if to.Before(from) {
+	if to.Before(from) || !measuredTogether(pointsA, pointsB, from, to) {
 		return refuse(model.SeriesNoOverlap)
 	}
 	out.From, out.To = &from, &to
@@ -54,6 +57,42 @@ func CompareSeries(a, b model.DeviceSeries) model.SeriesComparison {
 		out.Difference.Lower = a.NodeID
 	case *medianB < *medianA:
 		out.Difference.Lower = b.NodeID
+	}
+	return out
+}
+
+// maxClockError is far above anything useful and keeps the sum in range.
+const maxClockError = 24 * time.Hour
+
+// measuredTogether is false when one device made more than half of its
+// measurements while the other one made almost none. It compares how both
+// series progress over the period (the Kolmogorov-Smirnov distance).
+func measuredTogether(a, b []model.SeriesPoint, from, to time.Time) bool {
+	a, b = within(a, from, to), within(b, from, to)
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		at := a[i].At
+		if b[j].At.Before(at) {
+			at = b[j].At
+		}
+		for i < len(a) && !a[i].At.After(at) {
+			i++
+		}
+		for j < len(b) && !b[j].At.After(at) {
+			j++
+		}
+		if math.Abs(float64(i)/float64(len(a))-float64(j)/float64(len(b))) > 0.5 {
+			return false
+		}
+	}
+	return true
+}
+
+func within(points []model.SeriesPoint, from, to time.Time) (out []model.SeriesPoint) {
+	for _, point := range points {
+		if !point.At.Before(from) && !point.At.After(to) {
+			out = append(out, point)
+		}
 	}
 	return out
 }
@@ -76,12 +115,10 @@ func onCommonClock(series model.DeviceSeries) []model.SeriesPoint {
 func summarizePeriod(points []model.SeriesPoint, from, to time.Time) (int, model.QualityStats) {
 	var rtts []float64
 	lost := 0
-	for _, point := range points {
-		switch {
-		case point.At.Before(from) || point.At.After(to):
-		case point.RTTMS == nil:
+	for _, point := range within(points, from, to) {
+		if point.RTTMS == nil {
 			lost++
-		default:
+		} else {
 			rtts = append(rtts, *point.RTTMS)
 		}
 	}

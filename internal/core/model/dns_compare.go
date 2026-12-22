@@ -16,6 +16,9 @@ const (
 	DNSOtherCode   DNSOutcome = "other_rcode"
 	DNSTimeout     DNSOutcome = "timeout"
 	DNSUnreachable DNSOutcome = "unreachable"
+	// DNSTruncated means that the server answered over UDP with a cut answer and
+	// could not be asked over TCP.
+	DNSTruncated DNSOutcome = "truncated"
 	// DNSMalformed means only damaged responses arrived.
 	DNSMalformed DNSOutcome = "malformed"
 )

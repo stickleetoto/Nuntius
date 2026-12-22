@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // AddressFamily is empty when the caller has no preference.
 type AddressFamily string
@@ -76,6 +79,20 @@ type PingResult struct {
 	Samples     []PingSample  `json:"samples"`
 	// Incomplete is set when the time limit ended the measurement early.
 	Incomplete bool `json:"incomplete,omitempty"`
+}
+
+// MarshalJSON writes null when no sample was understood, because 0 would claim
+// that nothing was lost.
+func (p PingResult) MarshalJSON() ([]byte, error) {
+	type plain PingResult
+	out := struct {
+		plain
+		LossPercent *float64 `json:"loss_percent"`
+	}{plain: plain(p)}
+	if p.Sent > p.Unparsed {
+		out.LossPercent = &p.LossPercent
+	}
+	return json.Marshal(out)
 }
 
 type TraceHop struct {

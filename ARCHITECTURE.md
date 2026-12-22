@@ -169,7 +169,7 @@ target name -> TargetService.Get (validates again) -> CheckService.Run
 
 - **Addresses.** `ResolveAddress` turns a host into one address of the wanted family before any probe. `PathProbe` only receives an address, so a system command cannot pick another one, and an option-like host name never reaches a command line.
 - **Parsing.** `pathparse.go` reads addresses, times and layout, not words. A sample is `reply`, `no_reply`, `icmp_error`, `send_failed` or `unparsed`. Only a reply from the target itself has an RTT.
-- **Processes.** `runTree` starts each command in a process group (Unix) or a job object (Windows). The job also ends the command if Nuntius crashes. On Unix a command can outlive a Nuntius that was killed with SIGKILL, until its own timeout.
+- **Processes.** `runTree` starts each command in a process group (Unix) or a job object (Windows). The job also ends the command if Nuntius crashes. Ctrl+C, SIGTERM and SIGHUP end it on every system. On Unix a command can outlive a Nuntius that was killed with SIGKILL, until its own timeout.
 - **Budget.** Four lock files in `Nuntius/checks` are the slots. The system frees them when a process ends. A deadline keeps the samples so far and marks the result `incomplete`. A cancellation returns an error.
 - **DNS client.** `dnsprobe` opens a new socket per question, picks a random ID and accepts an answer only from the asked server with the same ID and question. It repeats over TCP after truncation. The parser has fixed limits and a fuzz test. Windows hands out UDP ports in sequence, so the client asks for a random one.
 - **Comparing traces.** `CompareTraces` looks for the longest common sequence of routers. Silent hops never count as a change of the route.

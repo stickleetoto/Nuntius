@@ -99,9 +99,9 @@ func (c *Checks) AcquireSlot(ctx context.Context) (func(), error) {
 	case err == nil:
 		return release, nil
 	case ctx.Err() != nil:
-		return nil, fmt.Errorf("%d checks are already running on this device: %w", MaxConcurrentChecks, ctx.Err())
+		return nil, fmt.Errorf("%w (at most %d): %w", port.ErrChecksBusy, MaxConcurrentChecks, ctx.Err())
 	default:
-		return nil, fmt.Errorf("cannot reserve a check slot, set NUNTIUS_HOME to a writable directory: %w", err)
+		return nil, fmt.Errorf("%w: %w", port.ErrNoSlots, err)
 	}
 }
 
@@ -134,6 +134,9 @@ func readList[T any](ctx context.Context, c *Checks, name string) ([]T, error) {
 	}
 	if err == nil && stored.Version != schemaVersion {
 		err = c.files.damaged(name)
+	}
+	if stored.Items == nil {
+		stored.Items = []T{}
 	}
 	return stored.Items, err
 }

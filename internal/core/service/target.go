@@ -127,7 +127,7 @@ func normalizeTarget(target model.TargetProfile) (model.TargetProfile, error) {
 func ValidateHost(host string) (netip.Addr, error) {
 	if address, err := netip.ParseAddr(host); err == nil {
 		address = address.Unmap()
-		if address.Zone() != "" || address.IsUnspecified() || address.IsMulticast() || address == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+		if address.Zone() != "" || !singleHost(address) {
 			return netip.Addr{}, fmt.Errorf("%s cannot be used as a target", host)
 		}
 		return address, nil
@@ -142,6 +142,11 @@ func ValidateHost(host string) (netip.Addr, error) {
 		}
 	}
 	return netip.Addr{}, nil
+}
+
+// singleHost is false for addresses that stand for no or many devices.
+func singleHost(address netip.Addr) bool {
+	return !address.IsUnspecified() && !address.IsMulticast() && address != netip.AddrFrom4([4]byte{255, 255, 255, 255})
 }
 
 // normalizeChecks removes repeats and puts quick checks first, so a slow trace

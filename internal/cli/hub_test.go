@@ -66,6 +66,9 @@ func TestHubAndAgentCommands(t *testing.T) {
 	if err := hubSide.fail(t, "hub", "serve"); !strings.Contains(err.Error(), "hub init") {
 		t.Fatal(err)
 	}
+	if err := hubSide.fail(t, "hub", "init", "--certificate-days", "6"); !strings.Contains(err.Error(), "between 7 and") {
+		t.Fatal(err)
+	}
 	hubSide.run(t, "hub", "init")
 	if err := hubSide.fail(t, "hub", "serve", "--listen", "0.0.0.0:0"); !strings.Contains(err.Error(), "--allow-remote") {
 		t.Fatal(err)
@@ -82,7 +85,8 @@ func TestHubAndAgentCommands(t *testing.T) {
 	if strings.Contains(pi.out.String()+pi.err.String(), code) {
 		t.Fatal("code was printed")
 	}
-	pi.run(t, "agent", "run", "--once")
+	// The command timeout must not cut off a long queue.
+	pi.run(t, "agent", "run", "--once", "--timeout", "1ns")
 	if text := pi.run(t, "agent", "status"); !strings.Contains(text, `"pi" at`) || !strings.Contains(text, "Waiting to be sent: 0") {
 		t.Fatal(text)
 	}
@@ -93,6 +97,12 @@ func TestHubAndAgentCommands(t *testing.T) {
 	}
 	if len(nodes) != 1 || nodes[0].Alias != "pi" || nodes[0].Group != "home" || nodes[0].Connection != model.ConnectionFresh || nodes[0].Reports != 1 {
 		t.Fatalf("%+v", nodes)
+	}
+
+	// A scheduler starts the agent every hour.
+	pi.run(t, "agent", "run", "--once", "--interval", "1h")
+	if err := json.Unmarshal([]byte(hubSide.run(t, "hub", "nodes", "--json")), &nodes); err != nil || nodes[0].IntervalSeconds != 3600 {
+		t.Fatal(nodes, err)
 	}
 
 	hubSide.in = strings.NewReader("")
@@ -115,8 +125,8 @@ func TestHubAndAgentCommands(t *testing.T) {
 
 func TestUntimedCommands(t *testing.T) {
 	for line, want := range map[string]bool{
-		"mcp": true, "watch": true, "hub serve": true, "agent run": true, "agent run --interval 5m": true, "agent enroll hub": true,
-		"agent run --once": false, "agent status": false, "hub": false, "info": false,
+		"mcp": true, "watch": true, "hub serve": true, "agent run": true, "agent run --once": true, "agent enroll hub": true,
+		"agent status": false, "hub": false, "info": false,
 	} {
 		if got := untimed(strings.Fields(line)); got != want {
 			t.Errorf("%s: %v", line, got)

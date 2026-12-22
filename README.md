@@ -190,7 +190,7 @@ nuntius check shop --json
 
 `check` accepts registered names only, never a host. It resolves the host once and runs the checks one after the other. TCP checks connect and close without sending data. JSON uses reason codes such as `no_reply` or `time_limit` instead of system error text.
 
-At most four ping, trace, path, check or DNS comparison runs work at the same time on one device, across all Nuntius processes. A run lasts at most 10 minutes, a `check` at most 90 seconds, or less with `--timeout`. Ctrl+C stops the running command together with its child processes and starts no further checks.
+At most four ping, trace, path, check or DNS comparison runs work at the same time on one device, across all Nuntius processes. A run lasts at most 10 minutes, a `check` at most 90 seconds. `--timeout` ends both earlier, after 60 seconds unless you set it. Ctrl+C stops the running command together with its child processes and starts no further checks.
 
 ## Compare DNS resolvers
 
@@ -210,6 +210,7 @@ Nuntius asks the resolvers of this system plus either the ones you name with `--
 | `servfail`, `refused`, `other_rcode` | The resolver answered with this error |
 | `timeout` | No answer in time |
 | `unreachable` | The system reported that the resolver cannot be reached |
+| `truncated` | The answer did not fit into UDP, and the resolver did not answer over TCP |
 | `malformed` | The answer was not a valid reply to the question |
 
 Times include a repeat over TCP if the UDP answer was cut off. Different addresses are normal for large services.

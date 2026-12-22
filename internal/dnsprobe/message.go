@@ -16,6 +16,7 @@ const (
 	classIN       = 1
 	typeA         = 1
 	typeCNAME     = 5
+	rcodeNoName   = 3
 	typeAAAA      = 28
 	maxNameLength = 255 // encoded, including the root label
 	maxAliases    = 16
@@ -29,6 +30,8 @@ const (
 
 var (
 	errMalformed = errors.New("malformed DNS message")
+	// errNoStream means that a cut UDP answer could not be fetched over TCP.
+	errNoStream = errors.New("no answer over TCP")
 	// errNotOurs marks a message that does not answer the query. It may be a
 	// late reply or a forgery, so the client keeps waiting.
 	errNotOurs = errors.New("message does not match the query")
@@ -81,7 +84,15 @@ func parseResponse(msg []byte, id uint16, name string, code uint16) (answer, err
 		return answer{}, errNotOurs
 	}
 	flags := binary.BigEndian.Uint16(msg[2:])
-	if flags&flagResponse == 0 || flags&opcodeMask != 0 || binary.BigEndian.Uint16(msg[4:]) != 1 {
+	if flags&flagResponse == 0 || flags&opcodeMask != 0 {
+		return answer{}, errNotOurs
+	}
+	questions, rcode := binary.BigEndian.Uint16(msg[4:]), int(flags&0xf)
+	if questions == 0 && rcode != 0 && rcode != rcodeNoName {
+		// A server that refuses a query may leave the question out.
+		return answer{rcode: rcode}, nil
+	}
+	if questions != 1 {
 		return answer{}, errNotOurs
 	}
 	asked, at, err := readName(msg, headerSize)
@@ -91,7 +102,7 @@ func parseResponse(msg []byte, id uint16, name string, code uint16) (answer, err
 	if asked != name || binary.BigEndian.Uint16(msg[at:]) != code || binary.BigEndian.Uint16(msg[at+2:]) != classIN {
 		return answer{}, errNotOurs
 	}
-	out := answer{rcode: int(flags & 0xf), truncated: flags&flagTruncated != 0}
+	out := answer{rcode: rcode, truncated: flags&flagTruncated != 0}
 	if out.truncated {
 		return out, nil // the caller repeats the query over TCP
 	}

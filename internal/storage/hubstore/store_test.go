@@ -137,6 +137,88 @@ func TestAuditSurvivesTornLine(t *testing.T) {
 	}
 }
 
+func TestLongDamagedAuditLineIsSkipped(t *testing.T) {
+	s := New(t.TempDir())
+	if err := s.AppendAudit(ctx, model.AuditEntry{Action: "before"}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(s.path(auditFile), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(strings.Repeat("\x00", 70<<10))
+	f.Close()
+	if err := s.AppendAudit(ctx, model.AuditEntry{Action: "after"}); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := s.Audit(ctx, 10); err != nil || len(entries) != 2 || entries[1].Action != "before" {
+		t.Fatal(entries, err)
+	}
+}
+
+func TestAuditKeepsNewestFiles(t *testing.T) {
+	s := New(t.TempDir())
+	const rotations = auditBackups + 2
+	for i := range rotations + 1 {
+		if err := s.AppendAudit(ctx, model.AuditEntry{Action: fmt.Sprint("a", i)}); err != nil {
+			t.Fatal(err)
+		}
+		if i < rotations {
+			f, err := os.OpenFile(s.path(auditFile), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.WriteString(strings.Repeat(" ", auditMaxBytes) + "\n")
+			f.Close()
+		}
+	}
+	entries, err := s.Audit(ctx, 100)
+	if err != nil || len(entries) != auditBackups+1 {
+		t.Fatal(len(entries), err)
+	}
+	for i, e := range entries {
+		if want := fmt.Sprint("a", rotations-i); e.Action != want {
+			t.Fatal(i, e.Action, want)
+		}
+	}
+}
+
+// On Windows the open file cannot be renamed, elsewhere it can. Neither may
+// lose the new entries or an old file.
+func TestAuditRotationWhileFileIsRead(t *testing.T) {
+	s := New(t.TempDir())
+	if err := s.AppendAudit(ctx, model.AuditEntry{Action: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(s.path(auditFile), s.path(auditBackup(1))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.path(auditFile), []byte(strings.Repeat(" ", auditMaxBytes)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(s.path(auditFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const added = auditBackups + 1
+	for range added {
+		if err := s.AppendAudit(ctx, model.AuditEntry{Action: "new"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader.Close()
+	if err := s.AppendAudit(ctx, model.AuditEntry{Action: "last"}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := s.Audit(ctx, 100)
+	if err != nil || len(entries) != added+2 || entries[0].Action != "last" || entries[added+1].Action != "old" {
+		t.Fatal(entries, err)
+	}
+	if numbers, err := s.auditNumbers(); err != nil || len(numbers) != 2 {
+		t.Fatal("not rotated afterwards", numbers, err)
+	}
+}
+
 func TestDamagedReportIsReplacedByTheDevice(t *testing.T) {
 	s := New(t.TempDir())
 	node := service.NewID("node")

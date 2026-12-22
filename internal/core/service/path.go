@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"time"
@@ -131,6 +132,13 @@ func (s PathService) Inspect(ctx context.Context, target string, count, maxHops 
 		}
 	}
 	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && report.Ping != nil {
+			report.Warnings = append(report.Warnings, "trace: the time limit was reached before it could start")
+			if report.Overall == "ok" {
+				report.Overall = "degraded"
+			}
+			return finish(nil)
+		}
 		return finish(err)
 	}
 	if pingErr != nil {
@@ -150,8 +158,8 @@ func (s PathService) Inspect(ctx context.Context, target string, count, maxHops 
 			report.Overall = "degraded"
 		}
 	}
-	// A trace that ran into the time limit still has usable hops.
-	if err := ctx.Err(); err != nil && (traceErr != nil || !trace.Incomplete) {
+	// The time limit ends the trace. Finished ping results and hops stay usable.
+	if err := ctx.Err(); err != nil && (!errors.Is(err, context.DeadlineExceeded) || report.Ping == nil && report.Trace == nil) {
 		return finish(err)
 	}
 	if traceErr != nil {

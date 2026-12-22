@@ -88,7 +88,8 @@ type ReportResult struct {
 	Reason string       `json:"reason,omitempty"`
 }
 
-// Error codes tell a device whether retrying can help.
+// Error codes tell a device whether retrying can help. It retries after every
+// code that it does not know.
 const (
 	CodeInvalid     = "invalid_request"
 	CodeProtocol    = "unsupported_protocol"
@@ -96,6 +97,8 @@ const (
 	CodeRevoked     = "revoked"
 	CodeUnknownNode = "not_enrolled"
 	CodeLimited     = "rate_limited"
+	CodeIncomplete  = "incomplete_request"
+	CodeExpired     = "certificate_expired"
 	CodeUnavailable = "unavailable"
 )
 

@@ -62,7 +62,7 @@ func (a *App) hubInit(ctx context.Context, args []string, jsonMode bool) error {
 	if len(o.args) != 0 {
 		return errors.New("usage: nuntius hub init [--host NAME[,NAME]] [--certificate-days 90]")
 	}
-	days, err := o.integer("--certificate-days", hub.DefaultCertDays, 1, 825)
+	days, err := o.integer("--certificate-days", hub.DefaultCertDays, hub.MinCertDays, 825)
 	if err != nil {
 		return err
 	}

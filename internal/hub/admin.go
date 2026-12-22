@@ -2,6 +2,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -164,10 +165,9 @@ func (a Admin) CreateCode(ctx context.Context, o CodeOptions) (string, model.Enr
 	if o.Node != "" && (o.Alias != "" || o.Group != "") {
 		return "", none, errors.New("a code for an existing device keeps its name and group")
 	}
-	if o.Alias != "" || o.Group != "" {
-		if err := service.ValidateLabels(o.Alias, o.Group); err != nil {
-			return "", none, err
-		}
+	// Without a name the device gets one when it enrolls.
+	if err := service.ValidateLabels(cmp.Or(o.Alias, "unnamed"), o.Group); err != nil {
+		return "", none, err
 	}
 	authority, err := a.Store.Authority(ctx)
 	if err != nil {

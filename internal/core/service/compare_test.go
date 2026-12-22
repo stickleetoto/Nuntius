@@ -77,3 +77,22 @@ func TestCompareObservations(t *testing.T) {
 		t.Error(c.Warnings, c.SkewSeconds)
 	}
 }
+
+// A list that was cut can miss the very link that makes two devices alike.
+func TestTruncatedListsAreUnknown(t *testing.T) {
+	a := BuildObservation(NewID("node"), sampleState(), LinkFacts{Kinds: sampleKinds}, model.DetailBasic)
+	for field, missing := range map[string]string{"links.up": "links", "dns.server_count": "dns.server_count"} {
+		b := a
+		b.Missing = []model.MissingField{{Field: missing, Reason: model.MissingTruncated}}
+		for _, c := range []model.NodeComparison{
+			CompareObservations(model.Node{}, model.Node{}, a, b, time.Minute), CompareObservations(model.Node{}, model.Node{}, b, a, time.Minute),
+		} {
+			if got := item(t, c, field); got.Status != model.ComparisonUnknown {
+				t.Error(got)
+			}
+		}
+		if got := item(t, CompareObservations(model.Node{}, model.Node{}, a, a, time.Minute), field); got.Status != model.ComparisonSame {
+			t.Error(got)
+		}
+	}
+}

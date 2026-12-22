@@ -109,3 +109,18 @@ func TestWorkAfterEndOfInputIsBounded(t *testing.T) {
 		t.Errorf("%v after %s", err, took)
 	}
 }
+
+// Only strings and numbers can be IDs. Anything else must not stop the server.
+func TestInvalidRequestIDIsRefused(t *testing.T) {
+	var in, out strings.Builder
+	for _, id := range []string{"{}", "[1]", "true", `{"a":[1]}`} {
+		in.WriteString(`{"jsonrpc":"2.0","id":` + id + `,"method":"ping"}` + "\n")
+	}
+	in.WriteString(`{"jsonrpc":"2.0","id":"ok","method":"ping"}` + "\n")
+	if err := New(Dependencies{}).Serve(context.Background(), strings.NewReader(in.String()), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); strings.Count(got, `"code":-32600`) != 4 || strings.Count(got, "\n") != 5 || !strings.Contains(got, `"id":"ok"`) {
+		t.Error(got)
+	}
+}

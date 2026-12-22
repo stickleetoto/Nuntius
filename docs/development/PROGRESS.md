@@ -5,8 +5,8 @@ Goal since 2026-12-22: v0.9.0. The versions after it are paused, their roadmap s
 | Version | Branch | State |
 | --- | --- | --- |
 | v0.6.0 | `dev/v0.6.0` | Implemented, reviewed, pull request open. 0.6-09 is PARTIAL for lack of hardware |
-| v0.7.0 | `dev/v0.7.0` | Implemented, reviewed, findings fixed |
-| v0.8.0 | `dev/v0.8.0` | Implemented, review findings being fixed |
+| v0.7.0 | `dev/v0.7.0` | Implemented, reviewed, pull request open |
+| v0.8.0 | `dev/v0.8.0` | Implemented, reviewed twice, pull request open |
 | v0.9.0 | `dev/v0.9.0` | Implemented, review findings being fixed |
 | v1.0.0 and later | `work/v1.*` | Paused. Early results are kept on their branches |
 

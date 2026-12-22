@@ -8,7 +8,7 @@
 - `-4`, `-6` and `--family` for `ping`, `trace`, `path` and targets. A missing family is an error, never a silent fallback.
 - `trace --save`, `traces` and `trace diff` keep and compare routes. One inserted hop does not mark the later hops as changed, and hops without an answer are listed separately.
 - `dns compare` shows time and result per resolver and tells timeout, missing name, empty answer and server errors apart. `dns resolver` manages approved resolvers.
-- `agent run --check <target>` sends the results of approved targets to the hub, without resolved, router or resolver addresses. `hub compare <device> <device> <target>` compares two devices over their common time and corrects their clocks.
+- `agent run --check <target>` sends the results of approved targets to the hub, without resolved, router or resolver addresses. `hub compare <device> <device> <target>` compares two devices over their common time and corrects their clocks. When one device lost nearly everything it shows the difference in loss.
 - Jitter, median and p95 with their sample counts, or the reason why a value is missing.
 - `ping --method native` on Windows. Results name their `method`.
 - MCP tools `nuntius_targets`, `nuntius_check`, `nuntius_traces`, `nuntius_saved_trace` and `nuntius_trace_diff`. The ping, trace and path tools accept `family`.
@@ -29,7 +29,7 @@
 - `<1ms`, a true 0 ms and a missing reply are no longer mixed up. New fields: `status`, `rtt_below_ms`, `responder`.
 - Ping and traceroute output is read by structure, so other system languages work.
 - A probe that a timeout or Ctrl+C interrupted is no longer counted as loss. The result is marked `incomplete`.
-- MCP `notifications/cancelled` stops the running or waiting request. Closing the input still lets piped requests finish.
+- MCP `notifications/cancelled` stops the running or waiting request. Closing the input still lets piped requests finish, for at most three minutes.
 - Closing the terminal (SIGHUP) stops running probes.
 - Stopping a measurement also ends the child processes of the system commands.
 

@@ -112,6 +112,14 @@ func install(t *testing.T, program []byte) Updater {
 	return u
 }
 
+// logged collects the messages of u.
+func logged(u *Updater) *[]string {
+	var messages []string
+	log := u.Log
+	u.Log = func(message string) { log(message); messages = append(messages, message) }
+	return &messages
+}
+
 func writeFile(t *testing.T, path string, data []byte, mode os.FileMode) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

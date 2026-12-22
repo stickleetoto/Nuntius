@@ -1,13 +1,16 @@
 package update
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
+	"slices"
+	"strings"
 	"time"
 
 	"nuntius/internal/release"
@@ -17,22 +20,27 @@ import (
 const (
 	backupSchema = 1
 	backupRecord = "backup.json"
+	hubState     = "hub/state.json"
 )
 
 // ErrNoBackup means that no update can be undone.
 var ErrNoBackup = errors.New("there is no previous version to return to")
 
 type backup struct {
-	SchemaVersion int             `json:"schema_version"`
-	CreatedAt     time.Time       `json:"created_at"`
-	From          string          `json:"from"`
-	To            string          `json:"to"`
-	Executable    string          `json:"executable"`
-	Program       string          `json:"program"`
-	SHA256        string          `json:"sha256"`
-	Services      []backupService `json:"services"`
-	Homes         []backupHome    `json:"homes"`
-	dir           string
+	SchemaVersion int       `json:"schema_version"`
+	CreatedAt     time.Time `json:"created_at"`
+	From          string    `json:"from"`
+	To            string    `json:"to"`
+	Executable    string    `json:"executable"`
+	Program       string    `json:"program"`
+	SHA256        string    `json:"sha256"`
+	// Installed is the hash of the program that replaced the saved one.
+	Installed string `json:"installed_sha256"`
+	// StateSchemas are the formats that the saved program reads.
+	StateSchemas map[string]int  `json:"state_schemas"`
+	Services     []backupService `json:"services"`
+	Homes        []backupHome    `json:"homes"`
+	dir          string
 }
 
 // backupService was running before the update.
@@ -41,79 +49,155 @@ type backupService struct {
 	System bool   `json:"system"`
 }
 
+func recorded(services []Service) []backupService {
+	out := []backupService{}
+	for _, service := range services {
+		out = append(out, backupService{service.Role, service.System})
+	}
+	return out
+}
+
+// backupHome lists the hashes of the settings saved for one state directory.
 type backupHome struct {
-	Path  string   `json:"path"`
-	Files []string `json:"files"`
+	Path  string            `json:"path"`
+	Files map[string]string `json:"files"`
 }
 
 func (u Updater) backupDir() string { return filepath.Join(u.Home, "update", "previous") }
 
+// stateDir keeps settings below their own state directory. The key of a hub
+// that runs as a service must not end up in the profile of an administrator.
+func stateDir(home string) string { return filepath.Join(home, "update", "previous-state") }
+
 // saveBackup keeps exactly one previous version. The copies include private
 // keys, so only this user may read them.
 func (u Updater) saveBackup(p plan, running []Service) (backup, error) {
-	b := backup{SchemaVersion: backupSchema, CreatedAt: time.Now().UTC(), From: p.From, To: p.To, Executable: u.Executable, Program: release.BinaryName(u.OS), Services: []backupService{}, dir: u.backupDir()}
-	for _, service := range running {
-		b.Services = append(b.Services, backupService{service.Role, service.System})
+	b := backup{
+		SchemaVersion: backupSchema, CreatedAt: time.Now().UTC(), From: p.From, To: p.To,
+		Executable: u.Executable, Program: release.BinaryName(u.OS), SHA256: p.installed, Installed: release.Sum(p.program),
+		StateSchemas: StateSchemas, Services: recorded(running), dir: u.backupDir(),
 	}
-	parent := filepath.Dir(b.dir)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return b, err
-	}
-	work, err := os.MkdirTemp(parent, "next-*")
-	if err != nil {
-		return b, err
-	}
-	defer os.RemoveAll(work)
-
 	program, err := os.ReadFile(u.Executable)
 	if err != nil {
 		return b, err
 	}
-	b.SHA256 = release.Sum(program)
-	if err := atomicfile.Write(filepath.Join(work, b.Program), program, 0o700); err != nil {
-		return b, err
-	}
-	for i, home := range p.homes {
-		files, err := configFiles(home)
+	for _, home := range p.homes {
+		saved, err := saveState(home)
 		if err != nil {
 			return b, err
 		}
-		for _, name := range files {
-			data, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(name)))
-			if err != nil {
-				return b, err
-			}
-			target := filepath.Join(work, "state", strconv.Itoa(i), filepath.FromSlash(name))
-			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-				return b, err
-			}
-			if err := atomicfile.Write(target, data, 0o600); err != nil {
-				return b, err
-			}
-		}
-		b.Homes = append(b.Homes, backupHome{home, files})
+		b.Homes = append(b.Homes, saved)
 	}
 	record, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return b, err
 	}
-	if err := atomicfile.Write(filepath.Join(work, backupRecord), append(record, '\n'), 0o600); err != nil {
-		return b, err
+	return b, replaceDir(u.Home, b.dir, func(work string) error {
+		if err := atomicfile.Write(filepath.Join(work, b.Program), program, 0o700); err != nil {
+			return err
+		}
+		path := filepath.Join(work, backupRecord)
+		if err := atomicfile.Write(path, append(record, '\n'), 0o600); err != nil {
+			return err
+		}
+		return protect(path)
+	})
+}
+
+func saveState(home string) (backupHome, error) {
+	saved := backupHome{home, map[string]string{}}
+	files, err := configFiles(home)
+	if err != nil {
+		return saved, err
 	}
-	if err := os.RemoveAll(b.dir); err != nil {
-		return b, err
+	return saved, replaceDir(home, stateDir(home), func(work string) error {
+		for _, name := range files {
+			data, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(name)))
+			if err != nil {
+				return err
+			}
+			saved.Files[name] = release.Sum(data)
+			target := filepath.Join(work, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+				return err
+			}
+			if err := atomicfile.Write(target, data, 0o600); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// replaceDir fills a new directory before it takes the place of dir.
+func replaceDir(home, dir string, fill func(work string) error) error {
+	if err := makeDir(home, filepath.Dir(dir)); err != nil {
+		return err
 	}
-	return b, os.Rename(work, b.dir)
+	work, err := os.MkdirTemp(filepath.Dir(dir), "next-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	if err := protect(work); err != nil {
+		return err
+	}
+	if err := fill(work); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return os.Rename(work, dir)
+}
+
+// makeDir creates dir below home. An elevated update follows no links there,
+// because the account of a service could point them at any directory.
+func makeDir(home, dir string) error {
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return err
+	}
+	below, err := filepath.Rel(home, dir)
+	if err != nil || !filepath.IsLocal(below) {
+		return fmt.Errorf("%s is not below %s", dir, home)
+	}
+	current := home
+	for _, part := range strings.Split(below, string(filepath.Separator)) {
+		parent := current
+		current = filepath.Join(current, part)
+		if info, err := os.Lstat(current); err == nil {
+			if !info.IsDir() && elevated() {
+				return fmt.Errorf("%s is a link or a file, not a directory", current)
+			}
+			continue
+		}
+		if err := os.Mkdir(current, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if err := matchOwner(current, parent); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (u Updater) loadBackup() (backup, error) {
 	b := backup{dir: u.backupDir()}
-	data, err := os.ReadFile(filepath.Join(b.dir, backupRecord))
+	record := filepath.Join(b.dir, backupRecord)
+	data, err := os.ReadFile(record)
 	if errors.Is(err, os.ErrNotExist) {
 		return b, ErrNoBackup
 	}
 	if err != nil {
 		return b, err
+	}
+	// The record decides what an administrator installs and starts.
+	if elevated() {
+		for _, path := range []string{b.dir, record} {
+			if err := onlyAdministrators(path); err != nil {
+				return b, fmt.Errorf("the backup is not used: %w", err)
+			}
+		}
 	}
 	if err := json.Unmarshal(data, &b); err != nil {
 		return b, fmt.Errorf("%s is damaged: %w", backupRecord, err)
@@ -141,49 +225,133 @@ func (b backup) close() error {
 	return os.Rename(filepath.Join(b.dir, backupRecord), filepath.Join(b.dir, "restored.json"))
 }
 
-// restoreState brings back files that are missing, damaged or in another
-// format. A file that the previous version can read stays, because it may hold
-// newer registrations, revocations and certificates. all restores every file.
-func (b backup) restoreState(all bool) ([]string, error) {
-	var restored []string
-	for i, home := range b.Homes {
-		for _, name := range home.Files {
-			if !filepath.IsLocal(filepath.FromSlash(name)) {
-				return restored, fmt.Errorf("%s names a file outside the state directory", backupRecord)
+// settings returns the saved files of one state directory after checking that
+// they are intact.
+func (b backup) settings(home string) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	for _, saved := range b.Homes {
+		if saved.Path != home {
+			continue
+		}
+		for name, sum := range saved.Files {
+			local := filepath.FromSlash(name)
+			if !filepath.IsLocal(local) {
+				return nil, fmt.Errorf("%s names a file outside the state directory", backupRecord)
 			}
-			saved, err := os.ReadFile(filepath.Join(b.dir, "state", strconv.Itoa(i), filepath.FromSlash(name)))
+			data, err := os.ReadFile(filepath.Join(stateDir(home), local))
 			if err != nil {
-				return restored, err
+				return nil, err
 			}
-			target := filepath.Join(home.Path, filepath.FromSlash(name))
-			current, err := os.ReadFile(target)
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				return restored, err
+			if release.Sum(data) != sum {
+				return nil, fmt.Errorf("the saved copy of %s is damaged", name)
 			}
-			if !all && err == nil && sameFormat(name, saved, current) {
-				continue
-			}
-			dir := filepath.Dir(target)
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return restored, err
-			}
-			if err := atomicfile.Write(target, saved, 0o600); err != nil {
-				return restored, err
-			}
-			if err := matchOwner(target, dir); err != nil {
-				return restored, err
-			}
-			restored = append(restored, name)
+			out[name] = data
 		}
 	}
-	return restored, nil
+	return out, nil
 }
 
-func sameFormat(name string, saved, current []byte) bool {
+// restoreState brings back settings that are missing or damaged, or every one
+// that changed. Other settings stay, because they may hold newer
+// registrations, revocations and certificates. Files in a format that the
+// previous version cannot read, and replaced ones, move to a directory of
+// their own.
+func (u Updater) restoreState(home string, saved map[string][]byte, supported map[string]int, all bool) error {
+	aside := filepath.Join(home, "update", "aside-"+time.Now().UTC().Format("20060102T150405Z"))
+	move := func(name string) error {
+		target := filepath.Join(aside, filepath.FromSlash(name))
+		if err := makeDir(home, filepath.Dir(target)); err != nil {
+			return err
+		}
+		return os.Rename(filepath.Join(home, filepath.FromSlash(name)), target)
+	}
+
+	state := filepath.Join(home, filepath.FromSlash(hubState))
+	before, err := os.ReadFile(state)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	newer, err := newerFiles(home, supported)
+	if err != nil {
+		return err
+	}
+	for _, name := range newer {
+		if err := move(name); err != nil {
+			return err
+		}
+		u.log("Moved %s to %s, because the previous version cannot read it", name, aside)
+	}
+	for _, name := range slices.Sorted(maps.Keys(saved)) {
+		data, target := saved[name], filepath.Join(home, filepath.FromSlash(name))
+		current, err := os.ReadFile(target)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil {
+			if bytes.Equal(current, data) || !all && usable(name, data, current) {
+				continue
+			}
+			if err := move(name); err != nil {
+				return err
+			}
+		}
+		if err := makeDir(home, filepath.Dir(target)); err != nil {
+			return err
+		}
+		if err := atomicfile.Write(target, data, 0o600); err != nil {
+			return err
+		}
+		if err := matchOwner(target, filepath.Dir(target)); err != nil {
+			return err
+		}
+		u.log("Restored %s", name)
+		if name == hubState {
+			u.log("Warning: %s", revocationWarning(data, before))
+		}
+	}
+	return nil
+}
+
+func usable(name string, saved, current []byte) bool {
 	if path.Ext(name) != ".json" {
 		return len(current) > 0
 	}
-	before, errSaved := schemaOf(saved)
-	now, errCurrent := schemaOf(current)
-	return errSaved == nil && errCurrent == nil && before == now
+	_, errSaved := schemaOf(saved)
+	_, errCurrent := schemaOf(current)
+	return errCurrent == nil || errSaved != nil
+}
+
+// revocationWarning names the devices when the replaced file still shows them.
+func revocationWarning(restored, replaced []byte) string {
+	old := revoked(restored)
+	var names []string
+	for id, alias := range revoked(replaced) {
+		if _, ok := old[id]; !ok {
+			names = append(names, fmt.Sprintf("%q", alias))
+		}
+	}
+	slices.Sort(names)
+	text := "the list of devices is from the time of the update. Every device that was revoked since then can report again"
+	if len(names) > 0 {
+		text += ", at least " + strings.Join(names, ", ")
+	}
+	return text + ". Compare nuntius hub nodes with nuntius hub audit, and revoke them again"
+}
+
+func revoked(state []byte) map[string]string {
+	var content struct {
+		Nodes []struct {
+			ID    string `json:"node_id"`
+			Alias string `json:"alias"`
+			State string `json:"state"`
+		} `json:"nodes"`
+	}
+	_ = json.Unmarshal(state, &content) // the names are only a help
+	out := map[string]string{}
+	for _, node := range content.Nodes {
+		if node.State == "revoked" {
+			out[node.ID] = node.Alias
+		}
+	}
+	return out
 }

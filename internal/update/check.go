@@ -52,6 +52,10 @@ type Service struct {
 	home    string
 }
 
+func (s Service) in(list []backupService) bool {
+	return slices.Contains(list, backupService{s.Role, s.System})
+}
+
 func (s Service) String() string {
 	if s.System {
 		return s.Role + " (system)"
@@ -81,7 +85,9 @@ type Report struct {
 type plan struct {
 	Report
 	program []byte
-	homes   []string
+	// installed is the hash of the present program.
+	installed string
+	homes     []string
 }
 
 // Check reads the release files and this installation and changes nothing. It
@@ -93,6 +99,9 @@ func (u Updater) Check(ctx context.Context, source string, opts Options) (Report
 
 func (u Updater) check(ctx context.Context, source string, opts Options) (plan, error) {
 	p := plan{Report: Report{From: u.Version, Signature: release.Unsigned, Services: []Service{}, Problems: []string{}, Notes: []string{}}}
+	if err := u.checkInstallation(&p); err != nil {
+		return p, err
+	}
 	info, err := os.Stat(source)
 	if err != nil {
 		return p, err
@@ -156,6 +165,22 @@ func (u Updater) check(ctx context.Context, source string, opts Options) (plan, 
 }
 
 var commitFormat = regexp.MustCompile(`^[0-9A-Za-z._-]{0,64}$`)
+
+// checkInstallation looks for reasons that no release can solve.
+func (u Updater) checkInstallation(p *plan) error {
+	var err error
+	if p.installed, err = sumFile(u.Executable); err != nil {
+		return err
+	}
+	// Whoever can change the directory of the backup could choose the program
+	// that a later rollback installs. On Windows the backup has its own rights.
+	if elevated() && u.OS != "windows" {
+		if err := onlyAdministrators(existing(u.Home)); err != nil {
+			p.problem("the backup is not safe: %v. With sudo, use sudo -H", err)
+		}
+	}
+	return nil
+}
 
 func (p *plan) note(format string, args ...any) {
 	p.Notes = append(p.Notes, fmt.Sprintf(format, args...))

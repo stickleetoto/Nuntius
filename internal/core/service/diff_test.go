@@ -38,3 +38,17 @@ func TestCompareSnapshotsDetectsInterfaceFlagChange(t *testing.T) {
 		t.Fatalf("expected removed+added interface state, got %#v", got.Changes)
 	}
 }
+
+func TestCompareSnapshotsOrdersChanges(t *testing.T) {
+	var to model.Snapshot
+	for _, last := range "9517382640" {
+		to.State.DNS.Servers = append(to.State.DNS.Servers, "192.0.2."+string(last))
+	}
+	for range 20 {
+		for i, change := range CompareSnapshots(model.Snapshot{}, to).Changes {
+			if want := "192.0.2." + string(rune('0'+i)); change.After != want {
+				t.Fatal(change.After, want)
+			}
+		}
+	}
+}

@@ -1,9 +1,11 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -36,11 +38,8 @@ func CompareSnapshots(from, to model.Snapshot) model.DiffResult {
 	compareSet(&result, "route", routeKeys(from.State.Routes), routeKeys(to.State.Routes))
 	compareSet(&result, "listener", listenerKeys(from.State.Listeners), listenerKeys(to.State.Listeners))
 	compareSet(&result, "connection", connectionKeys(from.State.Connections), connectionKeys(to.State.Connections))
-	sort.Slice(result.Changes, func(i, j int) bool {
-		if result.Changes[i].Kind == result.Changes[j].Kind {
-			return result.Changes[i].Key < result.Changes[j].Key
-		}
-		return result.Changes[i].Kind < result.Changes[j].Kind
+	slices.SortFunc(result.Changes, func(a, b model.Change) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Key, b.Key), cmp.Compare(a.Before, b.Before), cmp.Compare(a.After, b.After))
 	})
 	return result
 }

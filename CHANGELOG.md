@@ -20,6 +20,7 @@
 - Two snapshots saved under the same name at the same time no longer share a temporary file. State files are flushed before they replace the previous version.
 - On Windows, saving or reading state no longer fails when another Nuntius process has the file open for a moment.
 - Terminal output escapes control characters in file, process and host names.
+- `diff` lists changes of the same kind in a stable order. It changed from run to run before.
 
 ### Compatibility
 

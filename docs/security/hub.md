@@ -15,6 +15,8 @@
 
 ## What is not protected
 
+- **The dashboard from this machine.** `hub serve --web` has no login. Any program or account on the hub can read device names, states and measurements. It checks the `Host` header and `Sec-Fetch-Site`, so a website open in your browser cannot (`internal/web`). It is off by default and never listens on other addresses.
+
 - **Someone with access to your account on the hub or device.** Private keys are files. On Linux and macOS only the owner can read them (mode 0600). On Windows they inherit the permissions of your profile folder. They are not encrypted.
 - **A flood from the network** before TLS completes. The hub limits open connections (256 for reports, 16 for enrollment), so an attacker who can reach the port can keep others out. Do not expose the ports to the internet. Use a home network or a VPN such as Tailscale.
 - **A dishonest device.** An enrolled device can send false values about itself.

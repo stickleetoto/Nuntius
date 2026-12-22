@@ -928,6 +928,7 @@ Hub:
   on this machine only unless you add --allow-remote.
   hub code prints a one-time code. agent enroll uses it on the device, and
   agent run sends basic observations. A hub cannot send commands to a device.
+  hub serve --web adds a read-only dashboard at http://127.0.0.1:8745.
 
 MCP:
   nuntius mcp starts a local stdio MCP server. It writes protocol data only to stdout.

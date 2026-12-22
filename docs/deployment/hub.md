@@ -11,6 +11,14 @@ nuntius hub serve
 
 The hub now listens on `127.0.0.1` only. Stop it with Ctrl+C.
 
+## See it in a browser
+
+```bash
+nuntius hub serve --web
+```
+
+Open `http://127.0.0.1:8745`. Give another address with `--web 127.0.0.1:9000`. The dashboard only reads and only listens on this machine: other addresses are refused, also with `--allow-remote`. It has no login, so every program and account on this machine can read it.
+
 ## Accept other devices
 
 Set the name or address that devices will use, then allow remote connections. An address from Tailscale or another VPN is the safest choice, because the ports are then not reachable from the rest of the network.

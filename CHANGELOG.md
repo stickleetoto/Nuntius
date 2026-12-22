@@ -9,6 +9,7 @@
 - deb and rpm packages for amd64 and arm64 with systemd units that stay disabled, and generated Homebrew and WinGet files. Nothing has been submitted to a package repository.
 - `service install`, `uninstall`, `start`, `stop` and `status` run the agent or hub with systemd, launchd or the Windows service manager. Installing starts nothing, and a permanently refused device is not restarted. A service of the machine needs a program that only administrators can replace, and agent and hub are kept away from each other's keys.
 - `update check`, `apply` and `rollback` work with local release files. An update stops before any change when the platform, version, data format or disk space does not fit. It returns to the previous version when a service does not start.
+- `agent configure` and `hub configure` save the interval, the targets and the addresses that a service uses, because a service starts without options.
 - `version --json` prints the source commit, Go version and platform.
 
 ### Compatibility

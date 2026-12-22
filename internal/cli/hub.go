@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os/user"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +22,7 @@ const hubUsage = `usage:
   nuntius hub code [NAME] [--group G] [--ttl 10m] | --node DEVICE [--ttl 10m]
   nuntius hub serve [--listen ADDR] [--enroll-listen ADDR | --no-enroll] [--allow-remote]
   nuntius hub nodes
+  nuntius hub compare <device> <device> <target> [--since 24h]
   nuntius hub revoke <device> [--yes]
   nuntius hub audit [--limit 20]`
 
@@ -29,7 +32,7 @@ func (a *App) runHub(ctx context.Context, args []string, jsonMode bool) error {
 	}
 	commands := map[string]func(context.Context, []string, bool) error{
 		"init": a.hubInit, "hosts": a.hubHosts, "code": a.hubCode, "serve": a.hubServe,
-		"nodes": a.hubNodes, "revoke": a.hubRevoke, "audit": a.hubAudit,
+		"nodes": a.hubNodes, "compare": a.hubCompare, "revoke": a.hubRevoke, "audit": a.hubAudit,
 	}
 	run, ok := commands[args[0]]
 	if !ok {
@@ -197,6 +200,71 @@ func (a *App) hubNodes(ctx context.Context, args []string, jsonMode bool) error 
 		}
 	}
 	return nil
+}
+
+func (a *App) hubCompare(ctx context.Context, args []string, jsonMode bool) error {
+	o, err := parseOptions(args, []string{"--since"}, nil)
+	if err != nil {
+		return err
+	}
+	if len(o.args) != 3 {
+		return errors.New("usage: nuntius hub compare <device> <device> <target> [--since 24h] [--json]")
+	}
+	period, err := o.duration("--since", 24*time.Hour, time.Minute, 366*24*time.Hour)
+	if err != nil {
+		return err
+	}
+	result, err := hub.Compare(ctx, a.hub, o.args[0], o.args[1], o.args[2], time.Now().Add(-period))
+	if err := a.reportDamaged(err); err != nil {
+		return err
+	}
+	if jsonMode {
+		return a.printValue(result, true)
+	}
+	a.printTargetComparison(result)
+	return nil
+}
+
+var seriesReasons = map[string]string{
+	model.SeriesNoData:         "at least one device sent no results in this period",
+	model.SeriesClockUnknown:   "the clock difference to the hub is not known yet",
+	model.SeriesNoOverlap:      "the devices did not measure at the same time",
+	model.SeriesTooFewSamples:  "too few results from the time in which both measured",
+	model.SeriesDifferentHosts: "the target name stands for different hosts or address families",
+	model.SeriesInvalid:        "the stored results are not valid",
+}
+
+func (a *App) printTargetComparison(c model.TargetComparison) {
+	fmt.Fprintf(a.out, "%s %s, results since %s\n", c.Target, c.Host, c.Since.Local().Format(time.RFC3339))
+	if !c.Comparable {
+		fmt.Fprintf(a.out, "No comparison: %s.\n", seriesReasons[c.Reason])
+	}
+	if len(c.Metrics) > 0 {
+		fmt.Fprintf(a.out, "\n%-14s %-24s %-24s %s\n", "median", c.A.Alias, c.B.Alias, "difference")
+	}
+	for _, m := range c.Metrics {
+		if m.Difference == nil {
+			fmt.Fprintf(a.out, "%-14s no comparison: %s\n", m.Metric, seriesReasons[m.Reason])
+			continue
+		}
+		side := func(s model.SeriesSide) string {
+			return fmt.Sprintf("%.1f ms, %.0f%% lost (%d)", *s.Stats.MedianMS.Value, *s.Stats.LossPercent.Value, s.Used)
+		}
+		fmt.Fprintf(a.out, "%-14s %-24s %-24s %+.1f ms\n", m.Metric, side(m.A), side(m.B), m.Difference.MedianMS)
+	}
+	for _, side := range []model.DeviceTargetSide{c.A, c.B} {
+		fmt.Fprintf(a.out, "\n%s: %d results\n", side.Alias, side.Measurements)
+		for _, outcome := range slices.Sorted(maps.Keys(side.Outcomes)) {
+			fmt.Fprintf(a.out, "  %5d  %s\n", side.Outcomes[outcome], strings.ReplaceAll(outcome, "_", " "))
+		}
+		if t := side.Trace; t != nil {
+			fmt.Fprintf(a.out, "  newest route: %d hops, target answered: %t", t.Hops, t.Reached)
+			if t.Silent > 0 {
+				fmt.Fprintf(a.out, "; %d hops did not answer, which does not show a broken connection", t.Silent)
+			}
+			fmt.Fprintln(a.out)
+		}
+	}
 }
 
 func (a *App) hubRevoke(ctx context.Context, args []string, jsonMode bool) error {

@@ -218,8 +218,8 @@ func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Cre
 }
 
 // checkedIdentity makes sure that a new certificate works before it replaces
-// anything. The local clock is not consulted: a device without a battery clock
-// may enroll before it knows the time.
+// anything. The validity period is not checked: the hub decides with its own
+// clock, and the handshake already failed if the local clock is far off.
 func checkedIdentity(key *ecdsa.PrivateKey, text string, authority *x509.Certificate, nodeID string) (string, error) {
 	certificates, err := pki.DecodeCertificates([]byte(text))
 	if err != nil {

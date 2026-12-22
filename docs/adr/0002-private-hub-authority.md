@@ -27,5 +27,5 @@ Devices report to a hub that the user runs, often in a home network without a pu
 
 - `hub/authority.pem` is the root of trust. Losing it means enrolling all devices again; a copy lets others impersonate the hub. Back it up like a password.
 - The authority lasts ten years and has no rollover yet.
-- Clocks matter. A device whose clock is before the certificate start cannot connect until its clock is set. Certificates start five minutes in the past to allow small differences.
+- Clocks matter. A device whose clock is before the certificate start cannot connect until its clock is set. The hub certificate therefore starts with the authority, which itself starts one day before its creation, but at most 300 days in the past. A slow clock then matters only if it is behind the creation of the hub, and restarting the hub changes nothing.
 - Program files grow by about 15% because of the TLS and HTTP server code.

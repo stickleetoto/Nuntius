@@ -310,6 +310,16 @@ func TestReportPortNeedsHubCertificate(t *testing.T) {
 	}
 }
 
+// The hub makes a new certificate at every start.
+func TestSlowDeviceClockIsAccepted(t *testing.T) {
+	h := startHub(t, Limits{})
+	d := h.mustEnroll("pi")
+	d.client.Transport.(*http.Transport).TLSClientConfig.Time = func() time.Time { return time.Now().Add(-10 * time.Hour) }
+	if _, status, code := h.report(d, observation(t, d.id)); status != http.StatusOK {
+		t.Fatal(status, code)
+	}
+}
+
 func TestLimitsArePerDevice(t *testing.T) {
 	h := startHub(t, Limits{RequestsPerMinute: 6, BytesPerMinute: 1 << 20, EnrollPerMinute: 10})
 	noisy, quiet := h.mustEnroll("noisy"), h.mustEnroll("quiet")

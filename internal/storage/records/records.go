@@ -175,6 +175,12 @@ func Read[T any](d Dir, key Key) (T, error) {
 // Damaged entries are skipped, kept on disk and returned as a DamagedError
 // beside the readable ones.
 func Load[T any](ctx context.Context, d Dir, limit int) ([]T, error) {
+	return LoadValid(ctx, d, limit, func(T) bool { return true })
+}
+
+// LoadValid is Load for entries that can be readable but unusable. Those count
+// as damaged.
+func LoadValid[T any](ctx context.Context, d Dir, limit int, valid func(T) bool) ([]T, error) {
 	keys, err := d.Keys()
 	if err != nil {
 		return nil, err
@@ -201,6 +207,10 @@ func Load[T any](ctx context.Context, d Dir, limit int) ([]T, error) {
 		}
 		if err != nil {
 			return nil, err
+		}
+		if !valid(value) {
+			damaged.Entries = append(damaged.Entries, port.DamagedEntry{ID: key.ID, Path: filepath.Join(d.Path, key.name())})
+			continue
 		}
 		out = append(out, value)
 	}

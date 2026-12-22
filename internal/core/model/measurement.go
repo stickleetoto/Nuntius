@@ -60,11 +60,12 @@ type HubMeasurement struct {
 }
 
 // SeriesDifferentHosts means that both devices use one target name for
-// different hosts or address families.
+// different hosts.
 const SeriesDifferentHosts = "different_hosts"
 
 // DeviceMetric compares one kind of measurement, such as "ping", "dns:A" for
-// the system resolvers or "dns:A (approved)" for approved ones.
+// the system resolvers or "dns:A (approved)" for approved ones. Ping and TCP
+// name the address family, as in "ping (ipv6)", when the results have both.
 type DeviceMetric struct {
 	Metric string `json:"metric"`
 	SeriesComparison

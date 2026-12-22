@@ -88,7 +88,7 @@ func (a *App) agentRun(ctx context.Context, args []string, _ bool) error {
 		return err
 	}
 	if len(settings.Checks) > 0 {
-		fmt.Fprintf(a.err, "The hub also gets the results of: %s\n", strings.Join(settings.Checks, ", "))
+		fmt.Fprintf(a.err, "The hub also gets the name, host and results of these targets: %s\n", strings.Join(settings.Checks, ", "))
 	}
 	// The log is chosen late, because a Windows service has no error output.
 	runner := func() *agent.Agent {

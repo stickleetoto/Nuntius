@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -17,10 +18,46 @@ const MaxChecks = 8
 
 const oldHub = "this hub is older than v0.8 and cannot store measurements"
 
-// measure runs one approved target and queues the result. An unfinished one is
-// not sent.
-func (a *Agent) measure(ctx context.Context, name string) error {
-	report, err := a.Check(ctx, name)
+// checkTimeout includes the wait while other programs hold every check slot.
+const checkTimeout = 2 * service.DefaultProfileTime
+
+// runningCheck measures one target beside the loop, so that a slow or waiting
+// check does not hold up observations and reports.
+type runningCheck struct {
+	name     string
+	done     chan struct{}
+	finished context.Context // ends with the check or with the agent
+	report   model.CheckReport
+	err      error
+}
+
+func (a *Agent) startCheck(ctx context.Context, name string) *runningCheck {
+	finished, finish := context.WithCancel(ctx)
+	check := &runningCheck{name: name, done: make(chan struct{}), finished: finished}
+	go func() {
+		defer finish()
+		defer close(check.done)
+		limited, cancel := context.WithTimeout(ctx, checkTimeout)
+		defer cancel()
+		check.report, check.err = a.Check(limited, name)
+	}()
+	return check
+}
+
+func (c *runningCheck) over() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// save waits for the check and queues its result. An unfinished one is not
+// sent.
+func (a *Agent) save(ctx context.Context, check *runningCheck) error {
+	<-check.done
+	name, report, err := check.name, check.report, check.err
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -41,6 +78,7 @@ func (a *Agent) measure(ctx context.Context, name string) error {
 type checkRound struct {
 	next    int
 	failed  []error
+	last    error // of the last complete round
 	started time.Time
 	pause   time.Time
 }
@@ -48,7 +86,7 @@ type checkRound struct {
 // start begins a round unless the last one is still running or ended recently.
 func (r *checkRound) start(now time.Time, checks int) {
 	if r.next == checks && !now.Before(r.pause) {
-		*r = checkRound{started: now}
+		*r = checkRound{started: now, last: r.last}
 	}
 }
 
@@ -61,7 +99,9 @@ func (r *checkRound) add(err error) {
 
 // finish keeps slow targets from being measured without a break: the pause is
 // at least as long as the round was.
-func (r *checkRound) finish(now time.Time) { r.pause = now.Add(now.Sub(r.started)) }
+func (r *checkRound) finish(now time.Time) {
+	r.pause, r.last = now.Add(now.Sub(r.started)), errors.Join(r.failed...)
+}
 
 func isMeasurement(key records.Key) bool {
 	return strings.HasPrefix(key.ID, service.MeasurementIDPrefix+"-")

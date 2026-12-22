@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"nuntius/internal/core/model"
@@ -42,13 +43,20 @@ type Dependencies struct {
 	Timeout  time.Duration
 }
 
-type Server struct{ deps Dependencies }
+// afterInput bounds the work that is left when the input ends. It is longer than
+// any single tool may run.
+const afterInput = 3 * time.Minute
+
+type Server struct {
+	deps       Dependencies
+	afterInput time.Duration
+}
 
 func New(deps Dependencies) *Server {
 	if deps.Timeout <= 0 {
 		deps.Timeout = 15 * time.Second
 	}
-	return &Server{deps: deps}
+	return &Server{deps: deps, afterInput: afterInput}
 }
 
 func (s *Server) RunStdio(ctx context.Context) error { return s.Serve(ctx, os.Stdin, os.Stdout) }
@@ -56,11 +64,13 @@ func (s *Server) RunStdio(ctx context.Context) error { return s.Serve(ctx, os.St
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	work, stopWork := context.WithCancel(ctx)
+	defer stopWork()
 	calls := make(chan pending, maxWaiting)
 	var readErr error
 	go func() {
 		defer close(calls)
-		readErr = read(ctx, in, calls)
+		readErr = read(work, in, calls, func() { time.AfterFunc(s.afterInput, stopWork) })
 	}()
 	enc := json.NewEncoder(out)
 	for {
@@ -69,6 +79,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			return ctx.Err()
 		case next, open := <-calls:
 			if !open {
+				if readErr == nil && work.Err() != nil && ctx.Err() == nil {
+					return fmt.Errorf("the input ended and its requests did not finish within %s", s.afterInput)
+				}
 				return readErr
 			}
 			answer := next.answer
@@ -111,8 +124,10 @@ type pending struct {
 
 // read runs beside the tools, so that a cancel message reaches the request that
 // is running. The end of the input does not cancel anything: a script may
-// write its requests, close the pipe and wait for the answers.
-func read(ctx context.Context, in io.Reader, calls chan<- pending) error {
+// write its requests, close the pipe and wait for the answers. ended is called
+// then, so that the work cannot go on for long after a client that is gone.
+func read(ctx context.Context, in io.Reader, calls chan<- pending, ended func()) error {
+	in = endReader{in, sync.OnceFunc(ended)}
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	open := map[any]pending{}
@@ -173,6 +188,21 @@ func read(ctx context.Context, in io.Reader, calls chan<- pending) error {
 		}
 	}
 	return scanner.Err()
+}
+
+// endReader reports the end of the input at once, even when the requests before
+// it still wait for their turn.
+type endReader struct {
+	io.Reader
+	ended func()
+}
+
+func (r endReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil {
+		r.ended()
+	}
+	return n, err
 }
 
 // isID reports whether v can be a map key. MCP allows strings and numbers.

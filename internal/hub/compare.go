@@ -52,7 +52,7 @@ func Compare(ctx context.Context, store *hubstore.Store, a, b, target string, si
 			if !slices.Contains(known, name) {
 				known = append(known, name)
 			}
-			if strings.EqualFold(name, target) && !m.ReceivedAt.Before(since) {
+			if strings.EqualFold(name, target) && !service.MeasuredAt(m).Before(since) {
 				out = append(out, m)
 			}
 		}

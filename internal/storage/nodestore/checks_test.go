@@ -131,3 +131,27 @@ func TestTargetsAndResolversSurviveRestart(t *testing.T) {
 		}
 	}
 }
+
+// A file with valid JSON but no known version must not hide the others either.
+func TestForeignTraceDoesNotHideOthers(t *testing.T) {
+	root := t.TempDir()
+	s := service.TraceService{Storage: NewChecks(root), Nodes: New(root)}
+	first, err := s.Save(context.Background(), model.TraceResult{Hops: []model.TraceHop{{Hop: 1}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	s.Save(context.Background(), model.TraceResult{Hops: []model.TraceHop{{Hop: 1}}}, "good")
+	files, _ := filepath.Glob(filepath.Join(root, "checks", "traces", "*"+first.ID+".json"))
+	os.WriteFile(files[0], []byte("{}"), 0o600)
+	list, err := s.List(context.Background(), 0)
+	if len(list) != 1 {
+		t.Errorf("listed %d: %v", len(list), err)
+	}
+	if _, err := s.Get(context.Background(), "good"); err != nil {
+		t.Error(err)
+	}
+	if _, err := s.Remove(context.Background(), first.ID); err != nil {
+		t.Error(err)
+	}
+}

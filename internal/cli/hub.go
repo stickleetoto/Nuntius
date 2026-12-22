@@ -295,7 +295,7 @@ var seriesReasons = map[string]string{
 	model.SeriesClockUnknown:   "the clock difference to the hub is not known yet",
 	model.SeriesNoOverlap:      "the devices did not measure at the same time",
 	model.SeriesTooFewSamples:  "too few results from the time in which both measured",
-	model.SeriesDifferentHosts: "the target name stands for different hosts or address families",
+	model.SeriesDifferentHosts: "the target name stands for different hosts",
 	model.SeriesInvalid:        "the stored results are not valid",
 }
 
@@ -313,9 +313,17 @@ func (a *App) printTargetComparison(c model.TargetComparison) {
 			continue
 		}
 		side := func(s model.SeriesSide) string {
-			return fmt.Sprintf("%.1f ms, %.0f%% lost (%d)", *s.Stats.MedianMS.Value, *s.Stats.LossPercent.Value, s.Used)
+			median := "no median"
+			if value := s.Stats.MedianMS.Value; value != nil {
+				median = fmt.Sprintf("%.1f ms", *value)
+			}
+			return fmt.Sprintf("%s, %.0f%% lost (%d)", median, *s.Stats.LossPercent.Value, s.Used)
 		}
-		fmt.Fprintf(a.out, "%-20s %-26s %-26s %+.1f ms\n", m.Metric, side(m.A), side(m.B), m.Difference.MedianMS)
+		difference := fmt.Sprintf("%+.0f points of loss", m.Difference.LossPercent)
+		if value := m.Difference.MedianMS; value != nil {
+			difference = fmt.Sprintf("%+.1f ms", *value)
+		}
+		fmt.Fprintf(a.out, "%-20s %-26s %-26s %s\n", m.Metric, side(m.A), side(m.B), difference)
 	}
 	for _, side := range []model.DeviceTargetSide{c.A, c.B} {
 		fmt.Fprintf(a.out, "\n%s: %d results\n", side.Alias, side.Measurements)

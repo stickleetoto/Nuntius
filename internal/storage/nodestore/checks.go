@@ -54,18 +54,9 @@ func (c *Checks) SaveTrace(ctx context.Context, trace model.SavedTrace) error {
 }
 
 // Traces returns the readable traces together with a port.DamagedError when
-// some were skipped.
+// some were skipped. A trace of an unknown version counts as damaged.
 func (c *Checks) Traces(ctx context.Context, limit int) ([]model.SavedTrace, error) {
-	traces, err := records.Load[model.SavedTrace](ctx, c.traces(), limit)
-	if _, damaged := err.(*port.DamagedError); err != nil && !damaged {
-		return nil, err
-	}
-	for _, trace := range traces {
-		if trace.Version != service.SavedTraceVersion {
-			return nil, fmt.Errorf("saved trace %s is from an unsupported version", trace.ID)
-		}
-	}
-	return traces, err
+	return records.LoadValid(ctx, c.traces(), limit, func(trace model.SavedTrace) bool { return trace.Version == service.SavedTraceVersion })
 }
 
 func (c *Checks) RemoveTrace(ctx context.Context, id string) error {

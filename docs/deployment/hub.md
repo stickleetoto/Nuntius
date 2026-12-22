@@ -64,7 +64,9 @@ The agent then runs only the approved checks at each interval and sends the resu
 nuntius hub compare desktop kitchen-pi nas --since 6h
 ```
 
-The comparison uses only the time in which both devices measured, after correcting their clocks. It gives a reason instead of numbers when there is no such time, when a clock difference is unknown, or when the name stands for different hosts. The hub keeps the newest 4,032 results per device, which is two weeks for one target at the default interval.
+The comparison uses only the time in which both devices measured, after correcting their clocks. It gives a reason instead of numbers when there is no such time, when a clock difference is unknown, or when the name stands for different hosts. When one device lost nearly everything, it shows the difference in loss without a time. `--since` counts from the time of a measurement, not from its arrival. When the results use both IPv4 and IPv6, ping and TCP are compared per address family.
+
+Nuntius sends no addresses, so the hub cannot tell when the same host name leads to different addresses on the two devices. Run `nuntius check nas` on both and compare the addresses when that is possible, for example with a private DNS server. The hub keeps the newest 4,032 results per device, which is two weeks for one target at the default interval.
 
 ## Check the state
 
@@ -78,7 +80,7 @@ The comparison uses only the time in which both devices measured, after correcti
 | `uncertain` | in the future, because the clock of the hub was set back |
 | `never_reported` | never |
 
-`nuntius agent status` on the device shows the queue and the last problem. Without a connection a device keeps up to 2,016 observations or 16 MiB, then drops the oldest and shows how many and from when. Observations that a full disk did not take count as dropped too.
+`nuntius agent status` on the device shows the queue and the last problem. Without a connection a device keeps up to 2,016 entries or 16 MiB, then drops the oldest and shows how many and from when. Observations and results of targets share this queue, so a device that also checks targets keeps a shorter time. Entries that a full disk did not take count as dropped too.
 
 ## Remove or replace a device
 

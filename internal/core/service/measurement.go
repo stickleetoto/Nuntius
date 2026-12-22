@@ -18,8 +18,10 @@ const (
 	MeasurementIDPrefix = "msr"
 
 	maxMeasurementBytes = 32 << 10
-	maxMeasuredChecks   = 32
-	maxMeasuredValues   = 128
+
+	// What one check can produce at most.
+	maxMeasuredDNS   = maxResolvers * 2
+	maxMeasuredPings = DefaultPingCount
 )
 
 // BuildMeasurement copies the fields that may leave the device. New fields of a
@@ -86,7 +88,7 @@ func DecodeMeasurement(data []byte) (model.Measurement, error) {
 		return m, errors.New("measurement has no valid time")
 	case m.Family != "" && m.Family != model.IPv4 && m.Family != model.IPv6:
 		return m, errors.New("measurement has an unknown address family")
-	case len(m.Checks) == 0 || len(m.Checks) > maxMeasuredChecks:
+	case len(m.Checks) == 0 || len(m.Checks) > maxTargetChecks:
 		return m, errors.New("measurement has too few or too many checks")
 	}
 	if err := validLabel("target", m.Target); err != nil {
@@ -98,9 +100,12 @@ func DecodeMeasurement(data []byte) (model.Measurement, error) {
 	if _, err := ValidateHost(m.Host); err != nil {
 		return m, errors.New("measurement has an invalid host")
 	}
-	for _, check := range m.Checks {
+	for i, check := range m.Checks {
 		if err := validMeasuredCheck(check); err != nil {
 			return m, err
+		}
+		if slices.ContainsFunc(m.Checks[:i], func(earlier model.MeasuredCheck) bool { return earlier.Check == check.Check }) {
+			return m, errors.New("measurement repeats a check")
 		}
 	}
 	return m, nil
@@ -131,14 +136,14 @@ func validMeasuredCheck(c model.MeasuredCheck) error {
 	}
 	if c.Ping != nil {
 		values = append(values, c.Ping.RTTMS...)
-		if c.Ping.Lost < 0 || c.Ping.Lost > maxMeasuredValues {
+		if c.Ping.Lost < 0 || c.Ping.Lost > maxMeasuredPings || len(c.Ping.RTTMS)+c.Ping.Lost > maxMeasuredPings {
 			return errors.New("measurement has an invalid count")
 		}
 	}
 	if t := c.Trace; t != nil && (t.Hops < 0 || t.Hops > 255 || t.Silent < 0 || t.Silent > t.Hops) {
 		return errors.New("measurement has an invalid count")
 	}
-	if len(values) > maxMeasuredValues || slices.ContainsFunc(values, func(v float64) bool { return v < 0 || math.IsNaN(v) || v > float64(time.Hour/time.Millisecond) }) {
+	if len(c.DNS) > maxMeasuredDNS || slices.ContainsFunc(values, func(v float64) bool { return v < 0 || math.IsNaN(v) || v > float64(time.Hour/time.Millisecond) }) {
 		return errors.New("measurement has invalid times")
 	}
 	return nil
@@ -148,24 +153,26 @@ func validMeasuredCheck(c model.MeasuredCheck) error {
 // Each metric uses only the time in which both devices measured.
 func CompareTarget(target string, since time.Time, a, b model.Node, measuredA, measuredB []model.HubMeasurement) model.TargetComparison {
 	out := model.TargetComparison{Target: target, Since: since.UTC(), Metrics: []model.DeviceMetric{}}
+	families := map[model.AddressFamily]bool{}
+	hosts := map[string]bool{}
+	for _, m := range slices.Concat(measuredA, measuredB) {
+		out.Host = m.Measurement.Host
+		hosts[strings.ToLower(out.Host)] = true
+		if m.Measurement.Family != "" { // empty when the name did not resolve
+			families[m.Measurement.Family] = true
+		}
+	}
 	var seriesA, seriesB map[string]model.DeviceSeries
-	out.A, seriesA = summarizeDevice(a, measuredA)
-	out.B, seriesB = summarizeDevice(b, measuredB)
-	if len(measuredA) == 0 || len(measuredB) == 0 {
-		out.Reason = model.SeriesNoData
+	out.A, seriesA = summarizeDevice(a, measuredA, len(families) > 1)
+	out.B, seriesB = summarizeDevice(b, measuredB, len(families) > 1)
+	switch {
+	case len(measuredA) == 0 || len(measuredB) == 0:
+		out.Host, out.Reason = "", model.SeriesNoData
+		return out
+	case len(hosts) > 1:
+		out.Host, out.Reason = "", model.SeriesDifferentHosts
 		return out
 	}
-	first := measuredA[0].Measurement
-	for _, m := range slices.Concat(measuredA, measuredB) {
-		if first.Family == "" {
-			first.Family = m.Measurement.Family // empty when the name did not resolve
-		}
-		if !strings.EqualFold(m.Measurement.Host, first.Host) || m.Measurement.Family != "" && m.Measurement.Family != first.Family {
-			out.Reason = model.SeriesDifferentHosts
-			return out
-		}
-	}
-	out.Host = first.Host
 	names := []string{}
 	for name := range seriesA {
 		names = append(names, name)
@@ -195,8 +202,8 @@ func CompareTarget(target string, since time.Time, a, b model.Node, measuredA, m
 // summarizeDevice moves every point to the clock of the hub with the offset
 // known at its delivery. The largest error covers the whole series. Points
 // without a known offset cannot be placed in time, so they are left out as long
-// as others exist.
-func summarizeDevice(node model.Node, measured []model.HubMeasurement) (model.DeviceTargetSide, map[string]model.DeviceSeries) {
+// as others exist. With byFamily, times to IPv4 and IPv6 addresses stay apart.
+func summarizeDevice(node model.Node, measured []model.HubMeasurement, byFamily bool) (model.DeviceTargetSide, map[string]model.DeviceSeries) {
 	side := model.DeviceTargetSide{NodeID: node.ID, Alias: node.Alias, Measurements: len(measured), Outcomes: map[string]int{}}
 	series := map[string]model.DeviceSeries{}
 	placed := slices.ContainsFunc(measured, func(m model.HubMeasurement) bool { return m.Clock != nil })
@@ -205,7 +212,7 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement) (model.De
 		at := m.Measurement.MeasuredAt
 		var clockError *time.Duration
 		if m.Clock != nil {
-			at = at.Add(-milliseconds(m.Clock.OffsetMS))
+			at = MeasuredAt(m)
 			e := milliseconds(m.Clock.ErrorMS)
 			clockError = &e
 		}
@@ -220,6 +227,12 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement) (model.De
 			}
 			series[metric] = s
 		}
+		connection := func(metric string) string {
+			if byFamily && m.Measurement.Family != "" {
+				metric += " (" + string(m.Measurement.Family) + ")"
+			}
+			return metric
+		}
 		for _, check := range m.Measurement.Checks {
 			outcome := check.Check + ": " + string(check.Status)
 			if check.Reason != "" {
@@ -227,10 +240,10 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement) (model.De
 			}
 			side.Outcomes[outcome]++
 			for _, answer := range check.DNS {
+				// A quick refusal must not look faster than an answer.
 				var value *float64
 				switch answer.Outcome {
-				case model.DNSTimeout, model.DNSUnreachable, model.DNSTruncated, model.DNSMalformed:
-				default:
+				case model.DNSAnswered, model.DNSEmpty, model.DNSNoName:
 					value = &answer.DurationMS
 				}
 				metric := "dns:" + string(answer.Type)
@@ -240,14 +253,14 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement) (model.De
 				add(metric, value)
 			}
 			if strings.HasPrefix(check.Check, model.TargetCheckTCPPrefix) && check.Status != model.CheckSkipped && check.Reason != model.ReasonNotResolved && check.Reason != model.ReasonNoFamily && check.Reason != model.ReasonBadAddress {
-				add(check.Check, check.TCPMS)
+				add(connection(check.Check), check.TCPMS)
 			}
 			if check.Ping != nil {
 				for _, rtt := range check.Ping.RTTMS {
-					add(model.TargetCheckPing, &rtt)
+					add(connection(model.TargetCheckPing), &rtt)
 				}
 				for range check.Ping.Lost {
-					add(model.TargetCheckPing, nil)
+					add(connection(model.TargetCheckPing), nil)
 				}
 			}
 			if check.Trace != nil && m.Measurement.MeasuredAt.After(newest) {
@@ -256,6 +269,15 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement) (model.De
 		}
 	}
 	return side, series
+}
+
+// MeasuredAt returns the time of a result on the clock of the hub, or its
+// arrival when the offset is unknown.
+func MeasuredAt(m model.HubMeasurement) time.Time {
+	if m.Clock == nil {
+		return m.ReceivedAt
+	}
+	return m.Measurement.MeasuredAt.Add(-milliseconds(m.Clock.OffsetMS))
 }
 
 func milliseconds(value float64) time.Duration {

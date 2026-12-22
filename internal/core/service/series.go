@@ -47,11 +47,16 @@ func CompareSeries(a, b model.DeviceSeries) model.SeriesComparison {
 	out.A.Used, out.A.Stats = summarizePeriod(pointsA, from, to)
 	out.B.Used, out.B.Stats = summarizePeriod(pointsB, from, to)
 	medianA, medianB := out.A.Stats.MedianMS.Value, out.B.Stats.MedianMS.Value
-	if medianA == nil || medianB == nil {
+	if out.A.Used < MinMedianSamples || out.B.Used < MinMedianSamples {
 		return refuse(model.SeriesTooFewSamples)
 	}
 	out.Comparable = true
-	out.Difference = &model.SeriesDifference{MedianMS: *medianB - *medianA, LossPercent: *out.B.Stats.LossPercent.Value - *out.A.Stats.LossPercent.Value}
+	out.Difference = &model.SeriesDifference{LossPercent: *out.B.Stats.LossPercent.Value - *out.A.Stats.LossPercent.Value}
+	if medianA == nil || medianB == nil {
+		return out // one side lost nearly everything, so only the loss counts
+	}
+	median := *medianB - *medianA
+	out.Difference.MedianMS = &median
 	switch {
 	case *medianA < *medianB:
 		out.Difference.Lower = a.NodeID
@@ -66,9 +71,14 @@ const maxClockError = 24 * time.Hour
 
 // measuredTogether is false when one device made more than half of its
 // measurements while the other one made almost none. It compares how both
-// series progress over the period (the Kolmogorov-Smirnov distance).
+// series progress over the period (the Kolmogorov-Smirnov distance), and how
+// many measurements have one of the other device nearby.
 func measuredTogether(a, b []model.SeriesPoint, from, to time.Time) bool {
 	a, b = within(a, from, to), within(b, from, to)
+	near := to.Sub(from) / 4
+	if !mostlyNear(a, b, near) || !mostlyNear(b, a, near) {
+		return false
+	}
 	i, j := 0, 0
 	for i < len(a) && j < len(b) {
 		at := a[i].At
@@ -86,6 +96,21 @@ func measuredTogether(a, b []model.SeriesPoint, from, to time.Time) bool {
 		}
 	}
 	return true
+}
+
+// mostlyNear reports whether at least half of the points have one of others
+// within distance. Both lists are in order.
+func mostlyNear(points, others []model.SeriesPoint, distance time.Duration) bool {
+	near, j := 0, 0
+	for _, point := range points {
+		for j < len(others) && others[j].At.Before(point.At.Add(-distance)) {
+			j++
+		}
+		if j < len(others) && !others[j].At.After(point.At.Add(distance)) {
+			near++
+		}
+	}
+	return 2*near >= len(points)
 }
 
 func within(points []model.SeriesPoint, from, to time.Time) (out []model.SeriesPoint) {

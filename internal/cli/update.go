@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"time"
 
 	"nuntius/internal/release"
@@ -30,6 +32,9 @@ func (a *App) runUpdate(ctx context.Context, args []string, jsonMode bool) error
 	if len(args) == 0 {
 		return errors.New(updateUsage)
 	}
+	if args[0] != "check" {
+		surviveHangup()
+	}
 	switch args[0] {
 	case "check", "apply":
 		return a.updateFrom(ctx, args[0] == "apply", args[1:], jsonMode)
@@ -38,6 +43,11 @@ func (a *App) runUpdate(ctx context.Context, args []string, jsonMode bool) error
 	}
 	return fmt.Errorf("unknown update command %q\n%s", args[0], updateUsage)
 }
+
+// surviveHangup lets a started change finish when the terminal closes, for
+// example with a lost SSH session. Without it, the first message to a closed
+// pipe would end this process too.
+func surviveHangup() { signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE) }
 
 func (a *App) updater(healthWait time.Duration) (update.Updater, error) {
 	executable, err := os.Executable()

@@ -1,0 +1,388 @@
+package agent
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math/rand/v2"
+	"net/http"
+	"time"
+
+	"nuntius/internal/core/model"
+	"nuntius/internal/hubapi"
+	"nuntius/internal/pki"
+	"nuntius/internal/storage/records"
+)
+
+const (
+	maxStartDelay  = 30 * time.Second
+	captureTimeout = time.Minute
+	minRetry       = 15 * time.Second
+	maxRetry       = 15 * time.Minute
+	// A long backlog stays below the request limit of the hub.
+	batchPause = 2500 * time.Millisecond
+	// Leaves room for the fields around the observations.
+	maxBatchBytes = hubapi.MaxReportBytes - 4<<10
+)
+
+// Agent observes this device at an interval and delivers the results. Every
+// observation is stored before it is sent and removed after the hub confirms it.
+type Agent struct {
+	Store   *Store
+	Capture func(context.Context) (model.Observation, error)
+	Log     io.Writer
+	Now     func() time.Time
+
+	interval time.Duration
+	// Tests shorten these.
+	retry, pause time.Duration
+
+	report Report
+	client *http.Client
+	used   Credentials
+	log    *log.Logger
+}
+
+// RefusedError means that the hub no longer accepts this device. Restarting
+// does not help.
+type RefusedError struct{ Err error }
+
+func (e *RefusedError) Error() string {
+	return e.Err.Error() + "; enroll again with a code from the hub made with --node"
+}
+func (e *RefusedError) Unwrap() error { return e.Err }
+
+func (a *Agent) prepare(ctx context.Context, interval time.Duration) (func(), error) {
+	if interval < hubapi.MinInterval && a.retry == 0 || interval > hubapi.MaxInterval {
+		return nil, fmt.Errorf("interval must be between %s and %s", hubapi.MinInterval, hubapi.MaxInterval)
+	}
+	if a.Now == nil {
+		a.Now = time.Now
+	}
+	if a.Log == nil {
+		a.Log = io.Discard
+	}
+	if a.retry == 0 {
+		a.retry, a.pause = minRetry, batchPause
+	}
+	a.log, a.interval = log.New(a.Log, "", log.LstdFlags), interval
+	if _, err := a.Store.Credentials(); err != nil {
+		return nil, err
+	}
+	release, err := a.Store.lockRun(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if a.report, err = a.Store.report(); err != nil {
+		// Status is only informative and is rebuilt here.
+		a.report = Report{}
+	}
+	a.report.IntervalSeconds, a.report.Refused = int(interval/time.Second), false
+	return func() {
+		if a.client != nil {
+			a.client.CloseIdleConnections()
+		}
+		release()
+	}, nil
+}
+
+// Once observes and delivers a single time, including everything still queued.
+func (a *Agent) Once(ctx context.Context) error {
+	release, err := a.prepare(ctx, hubapi.DefaultInterval)
+	if err != nil {
+		return err
+	}
+	defer release()
+	captured := a.capture(ctx)
+	sent := a.deliver(ctx)
+	a.finish(errors.Join(captured, sent))
+	return errors.Join(captured, sent)
+}
+
+// Run reports until ctx ends or the hub refuses this device for good.
+func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
+	release, err := a.prepare(ctx, interval)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// Devices that start together, for example after a power failure, spread out.
+	if err := sleep(ctx, rand.N(min(interval, maxStartDelay))); err != nil {
+		return nil
+	}
+	a.log.Printf("reporting every %s", interval)
+	var nextCapture, nextSend time.Time
+	failures := 0
+	for {
+		// Interval timing uses the monotonic clock, so setting the clock does
+		// not cause a pause or a burst.
+		now := time.Now()
+		var captured, sent error
+		if !now.Before(nextCapture) {
+			captured = a.capture(ctx)
+			nextCapture = now.Add(jitter(interval))
+		}
+		if !now.Before(nextSend) {
+			sent = a.deliver(ctx)
+			if sent == nil {
+				failures = 0
+				nextSend = nextCapture
+			} else {
+				failures++
+				nextSend = time.Now().Add(a.delay(failures, sent))
+			}
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		a.finish(errors.Join(captured, sent))
+		var refused *RefusedError
+		if errors.As(sent, &refused) {
+			return refused
+		}
+		wake := nextCapture
+		if nextSend.Before(wake) {
+			wake = nextSend
+		}
+		if sleep(ctx, time.Until(wake)) != nil {
+			return nil
+		}
+	}
+}
+
+func jitter(d time.Duration) time.Duration { return d - d/10 + rand.N(d/5+1) }
+
+// delay grows with each failure. The random share keeps devices apart when a
+// hub comes back.
+func (a *Agent) delay(failures int, err error) time.Duration {
+	wait := min(a.retry<<min(failures-1, 10), maxRetry)
+	wait = wait/2 + rand.N(wait/2+1)
+	var answer *HubError
+	if errors.As(err, &answer) {
+		wait = max(wait, answer.RetryAfter+rand.N(answer.RetryAfter/10+1))
+	}
+	return wait
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(max(d, 0))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return ctx.Err()
+	}
+}
+
+func (a *Agent) finish(err error) {
+	a.report.UpdatedAt = a.Now().UTC()
+	previous := a.report.LastError
+	a.report.LastError = ""
+	if err != nil {
+		a.report.LastError = err.Error()
+		if a.report.LastError != previous {
+			a.log.Print(err)
+		}
+	} else if previous != "" {
+		a.log.Print("reporting again")
+	}
+	if err := a.Store.write("status.json", a.report); err != nil {
+		a.log.Printf("status was not saved: %v", err)
+	}
+}
+
+func (a *Agent) capture(ctx context.Context) error {
+	limited, cancel := context.WithTimeout(ctx, captureTimeout)
+	defer cancel()
+	observation, err := a.Capture(limited)
+	if err == nil {
+		err = a.Store.enqueue(ctx, observation, a.Now())
+	}
+	if err != nil {
+		return fmt.Errorf("observation: %w", err)
+	}
+	return nil
+}
+
+// deliver sends the queue, oldest first.
+func (a *Agent) deliver(ctx context.Context) error {
+	pair, err := a.connect()
+	if err != nil {
+		return err
+	}
+	if left := pair.Leaf.NotAfter.Sub(a.Now()); left <= 0 {
+		return fmt.Errorf("the device certificate expired at %s; enroll again with a code from the hub made with --node", pair.Leaf.NotAfter.UTC().Format(time.RFC3339))
+	} else if left < pair.Leaf.NotAfter.Sub(pair.Leaf.NotBefore)/3 {
+		// A failed renewal leaves a third of the lifetime for further attempts.
+		if err := a.renew(ctx); err != nil {
+			if refused(err) {
+				return a.refuse(err)
+			}
+			a.log.Printf("certificate renewal: %v", err)
+		}
+	}
+	limit := hubapi.MaxBatch
+	for first := true; ; first = false {
+		keys, err := a.Store.pending()
+		if err != nil || len(keys) == 0 {
+			return err
+		}
+		if !first {
+			if err := sleep(ctx, a.pause); err != nil {
+				return err
+			}
+		}
+		sent, err := a.sendBatch(ctx, keys[:min(len(keys), limit)])
+		var answer *HubError
+		if errors.As(err, &answer) && answer.Code == hubapi.CodeInvalid {
+			// One entry must not block all others. Find it by sending singly.
+			if len(sent) > 1 {
+				limit = 1
+				continue
+			}
+			a.reject(answer.Message)
+			if err := a.Store.queue().Remove(sent[0]); err != nil {
+				return err
+			}
+			continue
+		}
+		if refused(err) {
+			return a.refuse(err)
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func refused(err error) bool {
+	var answer *HubError
+	return errors.As(err, &answer) && answer.Refused()
+}
+
+// refuse checks that the refusal was meant for the current certificate and not
+// for one that a new enrollment replaced a moment ago.
+func (a *Agent) refuse(err error) error {
+	if current, readErr := a.Store.Credentials(); readErr == nil && current != a.used {
+		return err
+	}
+	a.report.Refused = true
+	return &RefusedError{Err: err}
+}
+
+func (a *Agent) reject(reason string) {
+	a.report.Rejected++
+	a.report.LastRejection = reason
+	a.log.Printf("hub rejected an observation: %s", reason)
+}
+
+// connect reads the credentials every time, because enrollment is a separate
+// process.
+func (a *Agent) connect() (tls.Certificate, error) {
+	credentials, err := a.Store.Credentials()
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	pair, err := credentials.certificate()
+	if err != nil || a.client != nil && credentials == a.used {
+		return pair, err
+	}
+	authority, err := credentials.authority()
+	if err != nil {
+		return pair, err
+	}
+	if a.client != nil {
+		a.client.CloseIdleConnections()
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(authority)
+	a.client = newClient(&tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{pair}})
+	a.used = credentials
+	return pair, nil
+}
+
+func (a *Agent) renew(ctx context.Context) error {
+	key, err := pki.NewKey()
+	if err != nil {
+		return err
+	}
+	request, err := pki.NewRequest(key)
+	if err != nil {
+		return err
+	}
+	var answer hubapi.RenewResponse
+	if err := call(ctx, a.client, a.used.Hub, hubapi.PathRenew, hubapi.RenewRequest{Protocol: hubapi.Protocol, Request: request}, &answer); err != nil {
+		return err
+	}
+	authority, err := a.used.authority()
+	if err != nil {
+		return err
+	}
+	next := a.used
+	if next.Identity, err = checkedIdentity(key, answer.Certificate, authority, next.NodeID); err != nil {
+		return err
+	}
+	if replaced, err := a.Store.replaceCredentials(ctx, a.used, next); err != nil || !replaced {
+		return err
+	}
+	a.log.Print("device certificate renewed")
+	_, err = a.connect()
+	return err
+}
+
+// sendBatch returns the entries it tried to send. Confirmed and finally
+// rejected ones leave the queue.
+func (a *Agent) sendBatch(ctx context.Context, keys []records.Key) ([]records.Key, error) {
+	queue := a.Store.queue()
+	request := hubapi.ReportRequest{Protocol: hubapi.Protocol, IntervalSeconds: int(a.interval / time.Second)}
+	var batch []records.Key
+	size := 0
+	for _, key := range keys {
+		raw, err := records.Read[json.RawMessage](queue, key)
+		if err != nil {
+			// A damaged entry can never be sent. Count it instead of stopping.
+			a.reject("queued entry is damaged: " + key.ID)
+			if err := queue.Remove(key); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if size += len(raw); size > maxBatchBytes && len(batch) > 0 {
+			break
+		}
+		batch = append(batch, key)
+		request.Observations = append(request.Observations, raw)
+	}
+	if len(batch) == 0 {
+		return nil, nil
+	}
+	request.SentAt = a.Now().UTC()
+	var answer hubapi.ReportResponse
+	if err := call(ctx, a.client, a.used.Hub, hubapi.PathReport, request, &answer); err != nil {
+		return batch, err
+	}
+	if len(answer.Results) != len(batch) {
+		return batch, fmt.Errorf("hub confirmed %d of %d observations", len(answer.Results), len(batch))
+	}
+	for i, result := range answer.Results {
+		switch result.Status {
+		case hubapi.Stored, hubapi.Duplicate:
+		case hubapi.Rejected:
+			a.reject(result.Reason)
+		default:
+			return batch, fmt.Errorf("hub sent an unknown result %q", result.Status)
+		}
+		if err := queue.Remove(batch[i]); err != nil {
+			return batch, err
+		}
+	}
+	now := a.Now().UTC()
+	a.report.LastSuccessAt = &now
+	return batch, nil
+}

@@ -16,6 +16,11 @@ test('value axes start at zero and cover the highest value', () => {
   assert.deepEqual(valueTicks(Number.NaN), valueTicks(1))
 })
 
+test('a week on a phone still has several labels', () => {
+  const start = new Date(2026, 2, 20, 13).getTime()
+  assert(timeTicks(start, start + 7 * DAY, 3).at.length >= 2)
+})
+
 test('time ticks are round, ordered, inside and few', () => {
   const start = new Date(2026, 2, 20, 13, 7).getTime()
   for (const length of [10 * 60_000, HOUR, 6 * HOUR, DAY, 7 * DAY, 30 * DAY, 92 * DAY]) {

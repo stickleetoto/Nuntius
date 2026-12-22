@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
 	"nuntius/internal/core/service"
 )
 
@@ -268,6 +269,37 @@ func TestImportReportsEachBadFile(t *testing.T) {
 	d.fail(t, "node", "import", dir, "--name", "two")
 	d.fail(t, "node", "import", filepath.Join(dir, "missing.json"))
 	d.fail(t, "node", "import", t.TempDir())
+}
+
+// cancelAfterSave ends the command once the first file is stored.
+type cancelAfterSave struct {
+	port.ObservationStorage
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterSave) SaveObservation(ctx context.Context, o model.Observation) (bool, error) {
+	defer c.cancel()
+	return c.ObservationStorage.SaveObservation(ctx, o)
+}
+
+func TestInterruptedImportReportsWhatWasDone(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	d.run(t, "node", "add", "pi")
+	dir := t.TempDir()
+	for _, name := range []string{"a.json", "b.json", "c.json"} {
+		d.run(t, "node", "export", "--out", filepath.Join(dir, name))
+	}
+	store := d.imports.Observations
+	for _, args := range [][]string{{"node", "import", dir}, {"node", "import", dir, "--json"}} {
+		ctx, cancel := context.WithCancel(context.Background())
+		d.imports.Observations = cancelAfterSave{store, cancel}
+		d.out.Reset()
+		d.err.Reset()
+		err := d.Run(ctx, args)
+		if !errors.Is(err, context.Canceled) || !strings.Contains(d.err.String(), "2 of 3 files") || !strings.Contains(d.out.String(), "pi") {
+			t.Fatal(err, d.out, d.err)
+		}
+	}
 }
 
 func TestNodeCommandErrors(t *testing.T) {

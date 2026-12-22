@@ -275,18 +275,22 @@ func (a *App) nodeImport(ctx context.Context, args []string, jsonMode bool) erro
 	}
 	imported, failed := []service.ImportResult{}, []importFailure{}
 	for _, file := range files {
-		if err := ctx.Err(); err != nil {
-			return err
+		if ctx.Err() != nil {
+			break
 		}
 		result, err := a.importFile(ctx, file, name)
+		if err != nil && ctx.Err() != nil {
+			break
+		}
 		if err != nil {
 			failed = append(failed, importFailure{File: file, Error: err.Error()})
 			continue
 		}
 		imported = append(imported, result)
 	}
+	remaining := len(files) - len(imported) - len(failed)
 	if jsonMode {
-		if err := a.printValue(map[string]any{"imported": imported, "failed": failed}, true); err != nil {
+		if err := a.printValue(map[string]any{"imported": imported, "failed": failed, "not_processed": remaining}, true); err != nil {
 			return err
 		}
 	} else {
@@ -303,6 +307,10 @@ func (a *App) nodeImport(ctx context.Context, args []string, jsonMode bool) erro
 		for _, f := range failed {
 			fmt.Fprintf(a.err, "%s: %s\n", f.File, f.Error)
 		}
+	}
+	if remaining > 0 {
+		fmt.Fprintf(a.err, "Stopped early: %d of %d files were not processed\n", remaining, len(files))
+		return ctx.Err()
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("%d of %d files were not imported", len(failed), len(files))

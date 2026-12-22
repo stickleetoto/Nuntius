@@ -1,0 +1,47 @@
+name: storage-benchmark
+
+# Compares storage engines on real x64 and ARM64 machines. Results are printed
+# in the job summary. Nothing here is part of a build of Nuntius.
+on:
+  workflow_dispatch:
+  push:
+    paths: ["bench/storage/**", ".github/workflows/storage-benchmark.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    defaults:
+      run:
+        shell: bash
+        working-directory: bench/storage
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          cache: false
+      - run: go mod tidy && cat go.mod go.sum
+      - run: go vet . && go build -o "$RUNNER_TEMP/storage" .
+      - name: Compare
+        run: |
+          mkdir -p "$RUNNER_TEMP/data"
+          "$RUNNER_TEMP/storage" -dir "$RUNNER_TEMP/data" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Size added to a binary by each engine
+        run: |
+          root="$GITHUB_WORKSPACE/bench/storage"
+          for engine in none go.etcd.io/bbolt modernc.org/sqlite; do
+            dir="$root/size"; rm -rf "$dir"; mkdir "$dir"
+            { echo 'package main'; [ "$engine" = none ] || echo "import _ \"$engine\""; echo 'func main() {}'; } > "$dir/main.go"
+            (cd "$root" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/size" ./size)
+            echo "$engine: $(stat -c %s "$RUNNER_TEMP/size") bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          done

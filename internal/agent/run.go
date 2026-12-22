@@ -374,7 +374,7 @@ func (a *Agent) sendBatch(ctx context.Context, keys []records.Key) ([]records.Ke
 		switch result.Status {
 		case hubapi.Stored, hubapi.Duplicate:
 		case hubapi.Rejected:
-			a.reject(result.Reason)
+			a.reject(printable(result.Reason))
 		default:
 			return batch, fmt.Errorf("hub sent an unknown result %q", result.Status)
 		}

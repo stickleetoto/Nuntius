@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"nuntius/internal/hubapi"
 	"nuntius/internal/pki"
@@ -91,12 +93,23 @@ func call(ctx context.Context, client *http.Client, address, path string, body, 
 		}
 		seconds, _ := strconv.Atoi(response.Header.Get("Retry-After"))
 		wait := min(max(time.Duration(seconds)*time.Second, 0), maxRetryAfter)
-		return &HubError{Status: response.StatusCode, Code: failure.Code, Message: failure.Message, RetryAfter: wait}
+		return &HubError{Status: response.StatusCode, Code: printable(failure.Code), Message: printable(failure.Message), RetryAfter: wait}
 	}
 	if err := json.Unmarshal(text, into); err != nil {
 		return fmt.Errorf("answer from %s: %w", address, err)
 	}
 	return nil
+}
+
+// printable keeps text from the hub from controlling a terminal or filling a log.
+func printable(text string) string {
+	clean := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, text))
+	return string(clean[:min(len(clean), 200)])
 }
 
 func withPort(address, port string) (string, error) {

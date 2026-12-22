@@ -23,6 +23,7 @@ var (
 	valuePattern = regexp.MustCompile(`([A-Za-z_]*)\s*([=<])\s*([0-9]+(?:[.,][0-9]+)?)\s*([^\s0-9=<,()]*)`)
 	hopPattern   = regexp.MustCompile(`^\s*([0-9]{1,3}):?\s+(\S.*)$`)
 	hopRTT       = regexp.MustCompile(`(?:^|\s)(<?)\s*([0-9]+(?:[.,][0-9]+)?)\s*(\S*)`)
+	seqPattern   = regexp.MustCompile(`(?i)[a-z_]*seq\s*=\s*[0-9]+`)
 	hopNote      = regexp.MustCompile(`(?:^|\s)(![A-Z]?|!<[0-9]+>|![0-9]+)(?:\s|$)`)
 )
 
@@ -48,19 +49,23 @@ func parsePing(output string, target netip.Addr) model.PingSample {
 			break
 		}
 		_, address, rest := cutAddress(line)
-		if !address.IsValid() || icmpError != nil {
+		// A redirect is a notice. The echo request still reaches the target.
+		if !address.IsValid() || strings.Contains(rest, "Redirect") {
 			continue
 		}
 		if address == target {
 			if rtt, ok := echoRTT(rest); ok {
 				return model.PingSample{Success: true, Status: model.ProbeReply, RTT: rtt}
 			}
-			if strings.ContainsAny(rest, "=<") {
+			// An error from the target itself has at most a sequence number.
+			if strings.ContainsAny(seqPattern.ReplaceAllString(rest, ""), "=<") {
 				unclear = true
 				continue
 			}
 		}
-		icmpError = &model.PingSample{Status: model.ProbeICMPError, Responder: address.String()}
+		if icmpError == nil {
+			icmpError = &model.PingSample{Status: model.ProbeICMPError, Responder: address.String()}
+		}
 	}
 	switch {
 	case icmpError != nil:

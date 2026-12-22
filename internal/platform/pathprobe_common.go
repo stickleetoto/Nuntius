@@ -123,7 +123,12 @@ func (p *commandPathProbe) Trace(ctx context.Context, address netip.Addr, maxHop
 		return result, err
 	}
 	out, runErr := runTree(ctx, tool.name, tool.args...)
-	parsed := parseTrace(string(out), address, maxHops)
+	text := string(out)
+	if ctx.Err() != nil && runErr != nil {
+		// The kill may have cut the last line in the middle.
+		text = text[:strings.LastIndexByte(text, '\n')+1]
+	}
+	parsed := parseTrace(text, address, maxHops)
 	result.Hops, result.Reached, result.Unparsed = parsed.Hops, parsed.Reached, parsed.Unparsed
 	result.Tool, result.Protocol = tool.name, tool.protocol
 	if err := ctx.Err(); err != nil && runErr != nil {

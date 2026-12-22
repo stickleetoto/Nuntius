@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	// maxProbeOutput is far above what ping and traceroute print.
-	maxProbeOutput = 1 << 20
+	// maxProbeOutput is far above what ping and traceroute print. The parsers
+	// become slow on very long lines.
+	maxProbeOutput = 64 << 10
 	// killGrace bounds the wait for output pipes after a tree was killed.
 	killGrace = 2 * time.Second
 )

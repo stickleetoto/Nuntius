@@ -20,12 +20,14 @@ type WatchOptions struct {
 	Categories     []string
 	Count          int
 	AutoSnapshot   bool
+	RecordHistory  bool
 	SnapshotPrefix string
 }
 
 type WatchService struct {
 	Collector port.Collector
 	Storage   port.SnapshotStorage
+	History   port.HistoryStorage
 }
 
 func (s WatchService) Stream(ctx context.Context, opts WatchOptions, emit func(model.WatchBatch) error) error {
@@ -43,6 +45,9 @@ func (s WatchService) Stream(ctx context.Context, opts WatchOptions, emit func(m
 		return errors.New("watch auto-snapshot requires snapshot storage")
 	}
 
+	if opts.RecordHistory && s.History == nil {
+		return errors.New("watch recording requires history storage")
+	}
 	previous, err := s.Collector.Collect(ctx)
 	if err != nil {
 		return err
@@ -70,6 +75,11 @@ func (s WatchService) Stream(ctx context.Context, opts WatchOptions, emit func(m
 				batch.SnapshotName = name
 			}
 			if len(batch.Events) > 0 {
+				if opts.RecordHistory {
+					if err := s.History.Record(ctx, batch); err != nil {
+						return fmt.Errorf("record watch batch: %w", err)
+					}
+				}
 				if err := emit(batch); err != nil {
 					return err
 				}
@@ -117,6 +127,7 @@ func BuildWatchBatch(before, after model.NetworkState, categories []string) mode
 	to := model.Snapshot{Name: "after", State: after}
 	diff := CompareSnapshots(from, to)
 	allowed := categorySet(categories)
+	unavailable := unavailableCategories(before, after)
 	observedAt := after.CapturedAt
 	if observedAt.IsZero() {
 		observedAt = time.Now().UTC()
@@ -124,6 +135,19 @@ func BuildWatchBatch(before, after model.NetworkState, categories []string) mode
 	batch := model.WatchBatch{ObservedAt: observedAt.UTC(), Events: []model.WatchEvent{}}
 	for _, change := range diff.Changes {
 		category := watchCategory(change.Key)
+		if unavailable[category] {
+			continue
+		}
+		if category == "route" {
+			dst, _, _ := strings.Cut(change.Before+change.After, "|")
+			if strings.Contains(dst, ":") {
+				if unavailable["route6"] {
+					continue
+				}
+			} else if unavailable["route4"] {
+				continue
+			}
+		}
 		if len(allowed) > 0 {
 			if _, ok := allowed[category]; !ok {
 				continue
@@ -145,7 +169,14 @@ func BuildWatchBatch(before, after model.NetworkState, categories []string) mode
 		if batch.Events[i].Key != batch.Events[j].Key {
 			return batch.Events[i].Key < batch.Events[j].Key
 		}
-		return batch.Events[i].Kind < batch.Events[j].Kind
+		a, b := batch.Events[i], batch.Events[j]
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		if a.Before != b.Before {
+			return a.Before < b.Before
+		}
+		return a.After < b.After
 	})
 	return batch
 }
@@ -214,4 +245,41 @@ func sanitizeSnapshotPrefix(prefix string) string {
 		}
 	}
 	return strings.Trim(b.String(), "-._")
+}
+
+const DefaultHistoryLimit = 10
+const MaxHistoryLimit = 100
+
+func (s WatchService) Recent(ctx context.Context, limit int) ([]model.WatchBatch, error) {
+	if limit < 1 || limit > MaxHistoryLimit {
+		return nil, fmt.Errorf("history limit must be between 1 and %d", MaxHistoryLimit)
+	}
+	if s.History == nil {
+		return nil, errors.New("history storage unavailable")
+	}
+	return s.History.Recent(ctx, limit)
+}
+
+// A failed query can look like every item disappeared and then reappeared.
+// Do not persist either edge as a network change. Partial route queries only
+// suppress the affected address family.
+func unavailableCategories(states ...model.NetworkState) map[string]bool {
+	unavailable := map[string]bool{}
+	for _, state := range states {
+		for _, warning := range state.Warnings {
+			switch {
+			case strings.HasPrefix(warning, "connections:"):
+				unavailable["connection"], unavailable["listener"] = true, true
+			case strings.HasPrefix(warning, "dns:"):
+				unavailable["dns"] = true
+			case strings.HasPrefix(warning, "routes: ::/0:"):
+				unavailable["route6"] = true
+			case strings.HasPrefix(warning, "routes: 0.0.0.0/0:"):
+				unavailable["route4"] = true
+			case strings.HasPrefix(warning, "routes:"):
+				unavailable["route"] = true
+			}
+		}
+	}
+	return unavailable
 }

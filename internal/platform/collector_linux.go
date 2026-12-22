@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"runtime"
@@ -33,11 +32,7 @@ func (linuxCollector) Collect(ctx context.Context) (model.NetworkState, error) {
 	}
 
 	state := model.NetworkState{CapturedAt: time.Now().UTC(), Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Interfaces: ifs}
-	if routes, err := linuxRoutes(ctx); err == nil {
-		state.Routes = normalizeRoutes(routes)
-	} else {
-		state.Warnings = append(state.Warnings, "routes: "+err.Error())
-	}
+	state.Routes, state.Warnings = dualStackRoutes(ctx, linuxRoutes)
 	if dns, err := linuxDNS(); err == nil {
 		state.DNS = dns
 	} else {
@@ -51,46 +46,16 @@ func (linuxCollector) Collect(ctx context.Context) (model.NetworkState, error) {
 	return state, nil
 }
 
-func linuxRoutes(ctx context.Context) ([]model.Route, error) {
-	out, err := exec.CommandContext(ctx, "ip", "-o", "route", "show").Output()
+func linuxRoutes(ctx context.Context, ipv6 bool) ([]model.Route, error) {
+	family := "-4"
+	if ipv6 {
+		family = "-6"
+	}
+	out, err := exec.CommandContext(ctx, "ip", "-o", family, "route", "show").Output()
 	if err != nil {
 		return nil, err
 	}
-	var routes []model.Route
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		fields := strings.Fields(line)
-		r := model.Route{Raw: line}
-		if len(fields) > 0 {
-			r.Destination = fields[0]
-			if r.Destination == "default" {
-				r.Destination = "0.0.0.0/0"
-			}
-		}
-		for i := 1; i < len(fields); i++ {
-			switch fields[i] {
-			case "via":
-				if i+1 < len(fields) {
-					r.Gateway = fields[i+1]
-					i++
-				}
-			case "dev":
-				if i+1 < len(fields) {
-					r.Interface = fields[i+1]
-					i++
-				}
-			case "metric":
-				if i+1 < len(fields) {
-					r.Metric, _ = strconv.Atoi(fields[i+1])
-					i++
-				}
-			}
-		}
-		routes = append(routes, r)
-	}
-	return routes, nil
+	return parseIPRoutes(string(out), ipv6), nil
 }
 
 func linuxDNS() (model.DNSConfig, error) {
@@ -168,5 +133,3 @@ func parseSSProcess(line string) (int, string) {
 	}
 	return pid, name
 }
-
-var _ = net.IP{}

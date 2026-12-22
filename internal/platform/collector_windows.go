@@ -34,7 +34,10 @@ func (windowsCollector) Collect(ctx context.Context) (model.NetworkState, error)
 		return model.NetworkState{}, err
 	}
 	state := model.NetworkState{CapturedAt: time.Now().UTC(), Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Interfaces: ifs}
-	if routes, err := windowsRoutes(ctx); err == nil {
+	if routes, err := windowsRoutesPowerShell(ctx); err == nil && len(routes) > 0 {
+		state.Routes = normalizeRoutes(routes)
+	} else if routes, err := windowsRoutesLegacy(ctx); err == nil {
+		state.Warnings = append(state.Warnings, "routes: ::/0: IPv4-only legacy route fallback")
 		state.Routes = normalizeRoutes(routes)
 	} else {
 		state.Warnings = append(state.Warnings, "routes: "+err.Error())
@@ -52,21 +55,13 @@ func (windowsCollector) Collect(ctx context.Context) (model.NetworkState, error)
 	return state, nil
 }
 
-func windowsRoutes(ctx context.Context) ([]model.Route, error) {
-	if routes, err := windowsRoutesPowerShell(ctx); err == nil && len(routes) > 0 {
-		return routes, nil
-	}
-	return windowsRoutesLegacy(ctx)
-}
-
 func windowsRoutesPowerShell(ctx context.Context) ([]model.Route, error) {
-	command := `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-NetRoute -AddressFamily IPv4 | Select-Object DestinationPrefix,NextHop,InterfaceAlias,RouteMetric | ConvertTo-Csv -NoTypeInformation`
+	command := `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-NetRoute -AddressFamily IPv4,IPv6 | Select-Object DestinationPrefix,NextHop,InterfaceAlias,RouteMetric | ConvertTo-Csv -NoTypeInformation`
 	out, err := exec.CommandContext(ctx, "powershell", "-NoProfile", "-Command", command).Output()
 	if err != nil {
 		return nil, err
 	}
 	r := csv.NewReader(bytes.NewReader(out))
-	r.FieldsPerRecord = -1
 	header, err := r.Read()
 	if err != nil {
 		return nil, err

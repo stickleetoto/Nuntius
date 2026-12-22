@@ -1,4 +1,4 @@
-# Nuntius Architecture — v0.4
+# Nuntius Architecture — v0.5
 
 ## Principle
 
@@ -16,6 +16,7 @@ Platform -> Ports -> Core Services <- Storage
 
 ## Core services
 
+- `EnvironmentService` filters Wi-Fi identifiers and annotates likely tunnel names.
 - `InfoService`: current normalized network state
 - `SnapshotService`: state persistence
 - `DiffService`: semantic state comparison
@@ -27,6 +28,8 @@ Platform -> Ports -> Core Services <- Storage
 
 `internal/core/port` defines replaceable boundaries:
 
+- `EnvironmentProbe` collects optional platform details independently of snapshots.
+- `HistoryStorage` records and reads watch batches.
 - `Collector`
 - `SnapshotStorage`
 - `PathProbe`
@@ -92,6 +95,12 @@ They intentionally remain separate so a normal `doctor` run does not become slow
 
 Watch continues to reuse normalized snapshot-diff semantics. Polling keeps behavior portable; active connections remain opt-in because of churn.
 
+A watch with `RecordHistory` persists filtered nonempty batches after optional snapshot creation and before emission. Each batch is published by renaming a temporary file. Retention only prunes matching batch filenames. Collection failures suppress affected watch categories on both sides of a comparison to avoid spurious removal and recovery events.
+
+## Environment and privacy
+
+`EnvironmentProbe` reads local interface metadata and optional OS tools under the request context. Each optional command has a five-second ceiling. Proxy reporting uses a fixed list of variable names. Missing providers leave fields unset or produce warnings. `EnvironmentService` applies a second identifier filter before returning the report. The MCP entry point always requests redaction. The snapshot model does not contain an environment report.
+
 ## Timeout/cancellation
 
 Finite CLI commands default to a 60-second overall context in v0.4 because traceroute can legitimately take longer than earlier diagnostic commands. `--timeout` and `NUNTIUS_TIMEOUT` override it.
@@ -100,4 +109,4 @@ Path probes also have explicit per-probe/per-hop `--probe-timeout` values. OS co
 
 ## Safety boundary
 
-Current network operations are inspection/probing only. Nuntius does not change DNS, routes, interfaces, firewall rules, or OS network configuration. Snapshot persistence is limited to Nuntius-owned files.
+Current network operations are inspection/probing only. Nuntius does not change DNS, routes, interfaces, firewall rules, or OS network configuration. Snapshot and history persistence are limited to Nuntius-owned files.

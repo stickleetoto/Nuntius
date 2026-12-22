@@ -4,9 +4,10 @@
 
 Nuntius is a read-oriented network diagnostic utility for Windows, Linux, and macOS. The CLI and MCP server share the same core services and structured models.
 
-## v0.4 commands
+## v0.5 commands
 
 ```text
+nuntius env [--show-wifi] [--json]
 nuntius info [--json]
 nuntius dns [--json]
 nuntius routes [--json]
@@ -20,23 +21,51 @@ nuntius doctor <host|host:port|url> [--json]
 nuntius ping <host> [--count 4] [--probe-timeout 2s] [--json]
 nuntius trace <host> [--max-hops 20] [--probe-timeout 2s] [--json]
 nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
-nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot]
+nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
+nuntius history [--limit 10] [--json]
 nuntius mcp
 nuntius version
 ```
 
 Global finite-command timeout defaults to 60 seconds and can be changed with `--timeout` or `NUNTIUS_TIMEOUT`.
 
-## New in v0.4
+## Inspect the local environment
 
-- `ping`: ICMP reachability sampling with sent/received/loss statistics.
-- RTT min/avg/max plus a simple jitter metric (mean absolute RTT delta between consecutive successful samples).
-- `trace`: normalized hop tracing on Windows/Linux/macOS.
-- `path`: one report combining ping quality and route tracing.
-- MCP tools `nuntius_ping`, `nuntius_trace`, and `nuntius_path`.
-- Structured path models shared by CLI JSON and MCP structured content.
-- Linux uses `traceroute` with `tracepath` fallback; Windows uses `tracert`; macOS uses `traceroute`.
-- Existing snapshot schema remains version 1.
+Use `nuntius env` to check link state, MTU, available link rates, IPv4 DHCP status, potential tunnel interfaces, proxy variable names and firewall status. The report is local and makes no connectivity probes.
+
+```bash
+nuntius env
+nuntius env --json
+nuntius env --show-wifi
+```
+
+The CLI hides SSID and BSSID unless you pass `--show-wifi`. Availability depends on the OS, permissions, language and optional commands. Interface names and network details can still identify a machine. Review reports before sharing them.
+
+| OS | Link and Wi-Fi sources | Firewall scope |
+| --- | --- | --- |
+| Windows | PowerShell adapter and DHCP data, English or Korean `netsh wlan` output for signal, channel and optional SSID/BSSID | ActiveStore profile settings |
+| Linux | sysfs, optional `iw` for signal, frequency, transmit rate and optional SSID/BSSID, `nmcli` for lease evidence | firewalld running state or UFW status when readable |
+| macOS | Ethernet media, `ipconfig` lease evidence, `networksetup` for Wi-Fi device and optional SSID | Application firewall global state |
+
+- Link speed is the reported interface rate. Actual throughput may differ.
+- A tunnel hint such as `tailscale` or `wg` comes from the interface name. Verify which route carries traffic separately.
+- Proxy markers cover process environment variables, including the bypass list. Values stay hidden. OS proxy preferences and app-specific settings may differ.
+- Missing fields mean no observation was available. An unavailable firewall status does not establish whether traffic is permitted.
+- `routes` and `doctor` now use IPv4 and IPv6 routes. Windows falls back to IPv4 if the legacy route command is needed. Check `info --json` for collection warnings.
+
+## Record and review changes
+
+Start a watch before reproducing the issue. Stop it with Ctrl+C, then read the last five batches.
+
+```bash
+nuntius watch --dns --route --interface --record
+nuntius history --limit 5
+nuntius history --json
+```
+
+Recording is off by default. A running watch records one batch per poll with matching changes. It keeps the latest 100 batches in `Nuntius/history` (or `$NUNTIUS_HOME/history`). History reads default to 10 batches, newest first, and accept limits from 1 to 100. CLI JSON returns an array. No background service is installed.
+
+History can include IP addresses, MAC addresses, DNS settings and process names. Connections require `--connections` or `--all`. The separate `--auto-snapshot` option saves the **full** network state on matching changes. Its files are outside history retention. Stop recording and remove the dedicated history directory to clear local history.
 
 ## Path examples
 
@@ -110,6 +139,8 @@ nuntius mcp
 Current tools:
 
 ```text
+nuntius_env
+nuntius_history
 nuntius_info
 nuntius_dns
 nuntius_routes
@@ -125,6 +156,8 @@ nuntius_trace
 nuntius_path
 nuntius_watch_once
 ```
+
+`nuntius_env` takes no arguments and always omits SSID/BSSID. `nuntius_history` accepts an optional integer `limit` and returns a `batches` array. Both tools are read-only. Only give trusted clients access to network data.
 
 Example generic MCP config:
 
@@ -145,7 +178,7 @@ MCP remains local stdio and read-oriented. Snapshot creation only writes Nuntius
 
 By default Nuntius uses the operating-system user config directory and creates `Nuntius/snapshots`. Set `NUNTIUS_HOME` to override it.
 
-Snapshot schema is still version 1, so earlier v0.1-v0.3.1 snapshot files stay readable.
+Snapshot schema is still version 1, so earlier v0.1-v0.4 snapshot files stay readable.
 
 ## Platform state collection
 
@@ -161,4 +194,4 @@ No third-party Go dependencies are required.
 go build -o nuntius ./cmd/nuntius
 ```
 
-Release builds are provided for Windows/Linux/macOS on amd64 and arm64.
+Build targets include Windows/Linux/macOS on amd64 and arm64.

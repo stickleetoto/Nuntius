@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -84,5 +85,29 @@ func TestRoutePrefixForTargetKeepsAddressFamiliesSeparate(t *testing.T) {
 	}
 	if _, ok := routePrefixForTarget("::/0", net.ParseIP("192.0.2.10")); ok {
 		t.Fatal("IPv6 default route must not match IPv4 target")
+	}
+}
+
+func TestRouteWarningsAreFamilySpecific(t *testing.T) {
+	s := model.NetworkState{Warnings: []string{"routes: ::/0: unavailable"}}
+	if result := targetRouteCheck(s, []string{"192.0.2.50"}); result.Status != model.CheckFail {
+		t.Fatal(result)
+	}
+	if result := targetRouteCheck(s, []string{"2001:db8::1"}); result.Status != model.CheckSkipped {
+		t.Fatal(result)
+	}
+	s.Routes = []model.Route{{Destination: "::/0"}}
+	if result := targetRouteCheck(s, []string{"2001:db8::1"}); result.Status != model.CheckPass {
+		t.Fatal(result)
+	}
+}
+
+func TestProxyEndpointOmitsSecrets(t *testing.T) {
+	proxy, err := url.Parse("http://user:password@[::1]:8080/path?token=secret#fragment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := proxyEndpoint(proxy); got != "http://[::1]:8080" {
+		t.Fatal(got)
 	}
 }

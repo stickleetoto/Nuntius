@@ -25,14 +25,15 @@ import (
 const defaultCommandTimeout = 60 * time.Second
 
 type App struct {
-	out    io.Writer
-	err    io.Writer
-	info   service.InfoService
-	snap   service.SnapshotService
-	diff   service.DiffService
-	doctor service.DoctorService
-	watch  service.WatchService
-	path   service.PathService
+	out         io.Writer
+	err         io.Writer
+	info        service.InfoService
+	snap        service.SnapshotService
+	diff        service.DiffService
+	doctor      service.DoctorService
+	watch       service.WatchService
+	environment service.EnvironmentService
+	path        service.PathService
 }
 
 func New(out, errOut io.Writer) (*App, error) {
@@ -44,14 +45,15 @@ func New(out, errOut io.Writer) (*App, error) {
 	pathProbe := platform.NewPathProbe()
 	store := jsonstore.New(root)
 	return &App{
-		out:    out,
-		err:    errOut,
-		info:   service.InfoService{Collector: collector},
-		snap:   service.SnapshotService{Collector: collector, Storage: store},
-		diff:   service.DiffService{Storage: store},
-		doctor: service.DoctorService{Collector: collector, Timeout: 4 * time.Second},
-		watch:  service.WatchService{Collector: collector, Storage: store},
-		path:   service.PathService{Probe: pathProbe},
+		out:         out,
+		err:         errOut,
+		info:        service.InfoService{Collector: collector},
+		snap:        service.SnapshotService{Collector: collector, Storage: store},
+		diff:        service.DiffService{Storage: store},
+		doctor:      service.DoctorService{Collector: collector, Timeout: 4 * time.Second},
+		watch:       service.WatchService{Collector: collector, Storage: store, History: store},
+		environment: service.EnvironmentService{Probe: platform.EnvironmentProbe{}},
+		path:        service.PathService{Probe: pathProbe},
 	}, nil
 }
 
@@ -84,6 +86,8 @@ func (a *App) Run(parent context.Context, args []string) error {
 	case "version", "--version":
 		fmt.Fprintln(a.out, version.Version)
 		return nil
+	case "env":
+		return a.runEnvironment(ctx, args[1:], parsed.json)
 	case "info":
 		state, err := a.info.Get(ctx)
 		if err != nil {
@@ -200,6 +204,8 @@ func (a *App) Run(parent context.Context, args []string) error {
 			return err
 		}
 		return a.printPath(result, parsed.json)
+	case "history":
+		return a.runHistory(ctx, args[1:], parsed.json)
 	case "watch":
 		opts, err := parseWatchArgs(args[1:])
 		if err != nil {
@@ -215,7 +221,7 @@ func (a *App) Run(parent context.Context, args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: nuntius mcp")
 		}
-		server := nuntiusmcp.New(nuntiusmcp.Dependencies{Info: a.info, Snapshot: a.snap, Diff: a.diff, Doctor: a.doctor, Watch: a.watch, Path: a.path, Timeout: parsed.timeout})
+		server := nuntiusmcp.New(nuntiusmcp.Dependencies{Environment: a.environment, Info: a.info, Snapshot: a.snap, Diff: a.diff, Doctor: a.doctor, Watch: a.watch, Path: a.path, Timeout: parsed.timeout})
 		return server.RunStdio(parent)
 	default:
 		return fmt.Errorf("unknown command %q (try: nuntius help)", args[0])
@@ -385,6 +391,8 @@ func parseWatchArgs(args []string) (service.WatchOptions, error) {
 				return service.WatchOptions{}, errors.New("--count requires a non-negative integer")
 			}
 			opts.Count = n
+		case arg == "--record":
+			opts.RecordHistory = true
 		case arg == "--auto-snapshot":
 			opts.AutoSnapshot = true
 		case arg == "--snapshot-prefix":
@@ -821,6 +829,7 @@ func (a *App) printHelp() {
 Cross-platform network state inspection, diff, diagnosis, and MCP access.
 
 Usage:
+  nuntius env [--show-wifi] [--json]
   nuntius info [--json] [--timeout 15s]
   nuntius dns [--json]
   nuntius routes [--json]
@@ -834,7 +843,8 @@ Usage:
   nuntius ping <host> [--count 4] [--probe-timeout 2s] [--json]
   nuntius trace <host> [--max-hops 20] [--probe-timeout 2s] [--json]
   nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
-  nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot]
+  nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
+  nuntius history [--limit 10] [--json]
   nuntius mcp
   nuntius version
 
@@ -846,6 +856,7 @@ Watch:
   Default categories: interface, DNS, route, listener. Active connections are opt-in.
   Filters: --dns --route --interface --ports --connections --host --all
   Options: --interval 2s --count N --auto-snapshot --snapshot-prefix NAME
+  --record saves the latest 100 change batches locally. History can contain addresses and process names.
   With --json, watch emits one NDJSON batch per line.
 
 Path diagnostics:

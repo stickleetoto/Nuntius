@@ -13,7 +13,7 @@ const (
 	ComparisonIDPrefix  = "cmp"
 )
 
-var idPattern = regexp.MustCompile(`^(node|obs|cmp|trace)-[0-9a-f]{32}$`)
+var idPattern = regexp.MustCompile(`^(node|obs|cmp|trace|msr)-[0-9a-f]{32}$`)
 
 // NewID returns a random 128-bit ID. It is unrelated to any device property.
 func NewID(prefix string) string {

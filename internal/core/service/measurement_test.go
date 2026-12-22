@@ -1,0 +1,130 @@
+package service
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"nuntius/internal/core/model"
+)
+
+var measuredFrom = time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+
+func ptr[T any](v T) *T { return &v }
+
+func checkReport(at time.Time, dnsMS float64) model.CheckReport {
+	silent := model.TraceHop{Hop: 2, TimedOut: true}
+	return model.CheckReport{Version: 1, Profile: "home nas", Host: "nas.example", Family: model.IPv4, ResolvedIP: "192.0.2.80", StartedAt: at, Checks: []model.ProfileCheck{
+		{Check: "dns", Status: model.CheckPass, DNS: &model.DNSComparison{Name: "nas.example", Resolvers: []model.DNSResolverResult{{
+			DNSResolver: model.DNSResolver{Address: "192.0.2.53", Source: model.ResolverSystem},
+			Answers:     []model.DNSAnswer{{Type: model.DNSTypeA, Outcome: model.DNSAnswered, DurationMS: dnsMS, Addresses: []string{"192.0.2.80"}}},
+		}}}},
+		{Check: "tcp:443", Status: model.CheckPass, TCP: &model.TCPResult{Address: "192.0.2.80", Port: 443, Connected: true, DurationMS: 4}},
+		{Check: "ping", Status: model.CheckDegraded, Reason: model.ReasonPacketLoss, Ping: &model.PingResult{Target: "nas.example", Samples: []model.PingSample{
+			{RTT: model.RTT{RTTMS: ptr(2.0)}, Status: model.ProbeReply}, {Status: model.ProbeNoReply},
+			{Status: model.ProbeSendFailed, Error: "local detail"},
+		}}},
+		{Check: "trace", Status: model.CheckPass, Trace: &model.TraceResult{Reached: true, Hops: []model.TraceHop{{Hop: 1, Address: "192.0.2.1"}, silent, {Hop: 3, Address: "192.0.2.80"}}}},
+	}}
+}
+
+func measuredSeries(t *testing.T, node string, shift time.Duration, dnsMS float64) []model.HubMeasurement {
+	t.Helper()
+	var out []model.HubMeasurement
+	for i := range 6 {
+		at := measuredFrom.Add(time.Duration(i) * time.Minute)
+		data, err := json.Marshal(BuildMeasurement(node, checkReport(at.Add(shift), dnsMS)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := DecodeMeasurement(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, model.HubMeasurement{ReceivedAt: at, Clock: &model.ClockEstimate{OffsetMS: float64(shift.Milliseconds()), ErrorMS: 20}, Measurement: m})
+	}
+	return out
+}
+
+func TestMeasurementLeavesAddressesOut(t *testing.T) {
+	data, err := json.Marshal(BuildMeasurement(NewID(NodeIDPrefix), checkReport(measuredFrom, 5)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(data); strings.Contains(text, "192.0.2") || strings.Contains(text, "local detail") {
+		t.Fatal(text)
+	}
+}
+
+// One device has slow DNS and a clock that is ten minutes fast. Only the DNS
+// time may differ, and the silent hop is no failure.
+func TestCompareTargetShowsSlowDNS(t *testing.T) {
+	a, b := model.Node{ID: NewID(NodeIDPrefix), Alias: "desktop"}, model.Node{ID: NewID(NodeIDPrefix), Alias: "pi"}
+	got := CompareTarget("home nas", measuredFrom, a, b, measuredSeries(t, a.ID, 0, 5), measuredSeries(t, b.ID, 10*time.Minute, 105))
+	if !got.Comparable || got.Host != "nas.example" || len(got.Metrics) != 3 {
+		t.Fatalf("%+v", got)
+	}
+	for _, metric := range got.Metrics {
+		want := 0.0
+		if metric.Metric == "dns:A" {
+			want = 100
+		}
+		if metric.Difference == nil || metric.Difference.MedianMS != want || metric.ClockError != 40*time.Millisecond {
+			t.Fatalf("%+v", metric)
+		}
+	}
+	if got.B.Trace == nil || *got.B.Trace != (model.MeasuredTrace{Hops: 3, Silent: 1, Reached: true}) || got.B.Outcomes["trace: pass"] != 6 {
+		t.Fatalf("%+v", got.B)
+	}
+}
+
+func TestCompareTargetRefuses(t *testing.T) {
+	a, b := model.Node{ID: NewID(NodeIDPrefix)}, model.Node{ID: NewID(NodeIDPrefix)}
+	left := measuredSeries(t, a.ID, 0, 5)
+	unknown, other, later := measuredSeries(t, b.ID, 0, 5), measuredSeries(t, b.ID, 0, 5), measuredSeries(t, b.ID, 0, 5)
+	for i := range left {
+		unknown[i].Clock = nil
+		other[i].Measurement.Host = "other.example"
+		later[i].Measurement.MeasuredAt = later[i].Measurement.MeasuredAt.Add(time.Hour)
+	}
+	for reason, right := range map[string][]model.HubMeasurement{
+		model.SeriesNoData: nil, model.SeriesClockUnknown: unknown, model.SeriesDifferentHosts: other, model.SeriesNoOverlap: later,
+	} {
+		got := CompareTarget("home nas", measuredFrom, a, b, left, right)
+		if got.Comparable || got.Reason != reason {
+			t.Errorf("%s: %+v", reason, got)
+		}
+		for _, metric := range got.Metrics {
+			if metric.Difference != nil {
+				t.Errorf("%s: %+v", reason, metric)
+			}
+		}
+	}
+}
+
+func TestDecodeMeasurementRefuses(t *testing.T) {
+	good, err := json.Marshal(BuildMeasurement(NewID(NodeIDPrefix), checkReport(measuredFrom, 5)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeMeasurement(good); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range [][2]string{
+		{`"schema_version":1`, `"schema_version":2`}, {`"msr-`, `"obs-`}, {`"node-`, `"msr-`}, {`"home nas"`, `""`}, {`"home nas"`, `"a\u001b[2J"`},
+		{`"nas.example"`, `"http://nas"`}, {`"tcp:443"`, `"tcp:0"`}, {`"tcp:443"`, `"exec"`}, {`"tcp_ms":4`, `"tcp_ms":-1`}, {`"tcp_ms":4`, `"tcp_ms":1e300`},
+		{`"packet_loss"`, `"see http://x"`}, {`"answered"`, `"maybe"`}, {`"silent_hops":1`, `"silent_hops":9`}, {`"lost":1`, `"lost":-1`}, {`"target":`, `"extra":1,"target":`},
+		{`"source":"system"`, `"source":"192.0.2.53"`},
+	} {
+		if !strings.Contains(string(good), change[0]) {
+			t.Fatalf("%s is not in the measurement", change[0])
+		}
+		if _, err := DecodeMeasurement([]byte(strings.Replace(string(good), change[0], change[1], 1))); err == nil {
+			t.Errorf("accepted %s", change[1])
+		}
+	}
+	if _, err := DecodeMeasurement(append(good, make([]byte, maxMeasurementBytes)...)); err == nil {
+		t.Error("accepted a large measurement")
+	}
+}

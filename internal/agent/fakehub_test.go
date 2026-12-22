@@ -113,7 +113,7 @@ func TestOnlyExplicitRejectionsAreFinal(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(c.status, c.body), func(t *testing.T) {
 			d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, _ *http.Request) { answer(w, c.status, c.body) })
-			err := d.agent.Once(ctx)
+			err := d.agent.Once(ctx, hubapi.DefaultInterval)
 			status, statusErr := d.agent.Store.Status(ctx)
 			if statusErr != nil {
 				t.Fatal(statusErr)
@@ -146,7 +146,7 @@ func TestOneBadEntryDoesNotBlockTheOthers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal(err)
 	}
 	status, err := d.agent.Store.Status(ctx)

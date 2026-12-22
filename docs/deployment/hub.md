@@ -39,7 +39,13 @@ nuntius agent enroll 192.0.2.10
 nuntius agent run
 ```
 
-`agent run` observes every five minutes. Set another interval between 30 seconds and 24 hours with `--interval`. `agent run --once` reports a single time, for example from a scheduler.
+`agent run` observes every five minutes. Set another interval between 30 seconds and 24 hours with `--interval`.
+
+`agent run --once` observes and sends a single time, including everything that still waits. Use it with cron, a systemd timer or the Windows task scheduler, and give it the interval of the schedule. Otherwise the hub expects a report every five minutes and shows the device as missing in between.
+
+```bash
+0 * * * * nuntius agent run --once --interval 1h
+```
 
 ## Check the state
 

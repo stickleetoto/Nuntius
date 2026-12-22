@@ -106,8 +106,9 @@ func (a *Agent) prepare(ctx context.Context, interval time.Duration) (func(), er
 }
 
 // Once observes and delivers a single time, including everything still queued.
-func (a *Agent) Once(ctx context.Context) error {
-	release, err := a.prepare(ctx, hubapi.DefaultInterval)
+// The hub expects the next report after interval.
+func (a *Agent) Once(ctx context.Context, interval time.Duration) error {
+	release, err := a.prepare(ctx, interval)
 	if err != nil {
 		return err
 	}

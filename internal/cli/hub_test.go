@@ -95,6 +95,12 @@ func TestHubAndAgentCommands(t *testing.T) {
 		t.Fatalf("%+v", nodes)
 	}
 
+	// A scheduler starts the agent every hour.
+	pi.run(t, "agent", "run", "--once", "--interval", "1h")
+	if err := json.Unmarshal([]byte(hubSide.run(t, "hub", "nodes", "--json")), &nodes); err != nil || nodes[0].IntervalSeconds != 3600 {
+		t.Fatal(nodes, err)
+	}
+
 	hubSide.in = strings.NewReader("")
 	hubSide.fail(t, "hub", "revoke", "pi")
 	pi.run(t, "agent", "run", "--once")

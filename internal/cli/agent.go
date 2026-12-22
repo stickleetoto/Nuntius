@@ -15,7 +15,7 @@ import (
 const agentUsage = `usage:
   nuntius agent enroll <hub> [--report-address ADDR] [--replace]
   nuntius agent run [--interval 5m]
-  nuntius agent run --once
+  nuntius agent run --once [--interval 5m]
   nuntius agent status`
 
 // exitRefused tells a service manager that restarting cannot help.
@@ -74,7 +74,7 @@ func (a *App) agentRun(ctx context.Context, args []string, _ bool) error {
 	if err != nil {
 		return err
 	}
-	if len(o.args) != 0 || o.flags["--once"] && len(o.values) > 0 {
+	if len(o.args) != 0 {
 		return errors.New(agentUsage)
 	}
 	interval, err := o.duration("--interval", hubapi.DefaultInterval, hubapi.MinInterval, hubapi.MaxInterval)
@@ -85,7 +85,7 @@ func (a *App) agentRun(ctx context.Context, args []string, _ bool) error {
 		return a.observations.Capture(ctx, model.DetailBasic)
 	}}
 	if o.flags["--once"] {
-		return runner.Once(ctx)
+		return runner.Once(ctx, interval)
 	}
 	return runner.Run(ctx, interval)
 }

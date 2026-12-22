@@ -245,13 +245,13 @@ func TestLostConfirmationStoresOnce(t *testing.T) {
 	h := startHub(t, 90)
 	d := h.device("pi")
 	d.link.loseAnswers.Store(true)
-	if err := d.agent.Once(ctx); err == nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err == nil {
 		t.Fatal("confirmation was not lost")
 	}
 	waitFor(t, "hub stored the report", func() bool { return h.count(d) == 1 })
 	d.link.loseAnswers.Store(false)
 	d.link.disconnect()
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := d.agent.Store.Queued(); n != 0 || h.count(d) != 2 {
@@ -300,13 +300,13 @@ func TestRenewsBeforeExpiry(t *testing.T) {
 	d := h.device("pi")
 	var skew atomic.Int64
 	d.agent.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := d.agent.Store.Credentials()
 	// The hub follows the same clock. Two days stay valid for the real TLS clock.
 	skew.Store(int64(50 * time.Hour))
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := d.agent.Store.Credentials()
@@ -319,7 +319,7 @@ func TestRenewsBeforeExpiry(t *testing.T) {
 	}
 	skew.Store(int64(30 * 24 * time.Hour))
 	var refused *RefusedError
-	if err := d.agent.Once(ctx); err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), "expired") {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), "expired") {
 		t.Fatal(err)
 	}
 }
@@ -327,11 +327,11 @@ func TestRenewsBeforeExpiry(t *testing.T) {
 func TestRunningAgentAdoptsNewEnrollment(t *testing.T) {
 	h := startHub(t, 90)
 	d := h.device("pi")
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal(err)
 	}
 	h.enrollDevice(d, hub.CodeOptions{Node: "pi"}, true)
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal(err)
 	}
 	if h.count(d) != 2 {
@@ -377,14 +377,14 @@ func TestLostAnswerWhileReplacingKeepsTheDeviceWorking(t *testing.T) {
 	if _, err := d.agent.Store.Enroll(ctx, d.id, o); err == nil {
 		t.Fatal("answer was not lost")
 	}
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal("old certificate: ", err)
 	}
 	l.loseAnswers.Store(false)
 	if _, err := d.agent.Store.Enroll(ctx, d.id, o); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal("new certificate: ", err)
 	}
 }
@@ -494,11 +494,11 @@ func TestSecondAgentIsRefused(t *testing.T) {
 	if err != nil || !status.Running {
 		t.Fatal(status, err)
 	}
-	if err := d.agent.Once(ctx); !errors.Is(err, ErrRunning) {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); !errors.Is(err, ErrRunning) {
 		t.Fatal(err)
 	}
 	release()
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal(err)
 	}
 	status, err = d.agent.Store.Status(ctx)
@@ -522,7 +522,7 @@ func TestDamagedQueueEntryDoesNotBlock(t *testing.T) {
 	if err := os.WriteFile(d.agent.Store.queue().Path+"/"+entries[0].Name(), []byte(`{"cut`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal(err)
 	}
 	status, err := d.agent.Store.Status(ctx)
@@ -536,7 +536,7 @@ func TestStartRemovesLeftovers(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		confirm(w, body)
 	})
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-2 * time.Hour)
@@ -546,7 +546,7 @@ func TestStartRemovesLeftovers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := d.agent.Once(ctx); err != nil {
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range leftovers {
@@ -607,7 +607,7 @@ func TestUnreadableEntryIsKept(t *testing.T) {
 	if err := os.Chmod(name, 0); err != nil {
 		t.Fatal(err)
 	}
-	_ = d.agent.Once(ctx)
+	_ = d.agent.Once(ctx, hubapi.DefaultInterval)
 	if _, err := os.Stat(name); err != nil {
 		t.Fatal("deleted without being sent: ", d.log)
 	}

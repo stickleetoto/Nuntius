@@ -13,7 +13,16 @@ import (
 )
 
 // ErrNoFamilyAddress means the target exists only in the other address family.
-var ErrNoFamilyAddress = errors.New("no address in the requested family")
+var ErrNoFamilyAddress = errors.New("address family not available")
+
+// ParseFamily accepts ipv4, ipv6 or an empty string for no preference.
+func ParseFamily(text string) (model.AddressFamily, error) {
+	switch family := model.AddressFamily(text); family {
+	case "", model.IPv4, model.IPv6:
+		return family, nil
+	}
+	return "", errors.New("address family must be ipv4 or ipv6")
+}
 
 func FamilyOf(address netip.Addr) model.AddressFamily {
 	if address.Is4() {
@@ -34,7 +43,7 @@ func ResolveAddress(ctx context.Context, resolver port.Resolver, target string, 
 		return netip.Addr{}, errors.New("target is required")
 	}
 	missing := func() error {
-		return fmt.Errorf("%s has no %s address: %w", host, family.Label(), ErrNoFamilyAddress)
+		return fmt.Errorf("%w: %s has no %s address", ErrNoFamilyAddress, host, family.Label())
 	}
 	if address, err := netip.ParseAddr(host); err == nil {
 		address = address.Unmap()

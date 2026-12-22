@@ -1,10 +1,51 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/service"
 )
+
+// takeFamily removes -4, -6 and --family from args.
+func takeFamily(args []string) (model.AddressFamily, []string, error) {
+	var family model.AddressFamily
+	rest := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		var chosen string
+		switch name, value, inline := strings.Cut(args[i], "="); {
+		case args[i] == "-4":
+			chosen = "ipv4"
+		case args[i] == "-6":
+			chosen = "ipv6"
+		case name != "--family":
+			rest = append(rest, args[i])
+			continue
+		case inline:
+			chosen = value
+		case i+1 < len(args):
+			i++
+			chosen = args[i]
+		}
+		next, err := service.ParseFamily(chosen)
+		if err != nil || next == "" {
+			return "", nil, errors.New("--family must be ipv4 or ipv6")
+		}
+		if family != "" && family != next {
+			return "", nil, errors.New("choose either IPv4 or IPv6, not both")
+		}
+		family = next
+	}
+	return family, rest, nil
+}
+
+func (a *App) pathFor(opts pathArgs) service.PathService {
+	path := a.path
+	path.Family = opts.Family
+	return path
+}
 
 func rttText(rtt model.RTT) string {
 	switch {

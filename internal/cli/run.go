@@ -196,7 +196,7 @@ func (a *App) Run(parent context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		result, err := a.path.Ping(ctx, target, opts.Count, opts.ProbeTimeout)
+		result, err := a.pathFor(opts).Ping(ctx, target, opts.Count, opts.ProbeTimeout)
 		if err != nil {
 			return err
 		}
@@ -206,7 +206,7 @@ func (a *App) Run(parent context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		result, err := a.path.Trace(ctx, target, opts.MaxHops, opts.ProbeTimeout)
+		result, err := a.pathFor(opts).Trace(ctx, target, opts.MaxHops, opts.ProbeTimeout)
 		if err != nil {
 			return err
 		}
@@ -216,7 +216,7 @@ func (a *App) Run(parent context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		result, err := a.path.Inspect(ctx, target, opts.Count, opts.MaxHops, opts.ProbeTimeout)
+		result, err := a.pathFor(opts).Inspect(ctx, target, opts.Count, opts.MaxHops, opts.ProbeTimeout)
 		if err != nil {
 			return err
 		}
@@ -257,11 +257,16 @@ type pathArgs struct {
 	Count        int
 	MaxHops      int
 	ProbeTimeout time.Duration
+	Family       model.AddressFamily
 }
 
 func parsePathArgs(args []string, allowTrace bool) (string, pathArgs, error) {
 	opts := pathArgs{Count: service.DefaultPingCount, MaxHops: service.DefaultMaxHops, ProbeTimeout: service.DefaultProbeTimeout}
 	var target string
+	var err error
+	if opts.Family, args, err = takeFamily(args); err != nil {
+		return "", opts, err
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
@@ -852,9 +857,9 @@ Usage:
   nuntius show <name> [--json]
   nuntius diff <from> <to> [--json]
   nuntius doctor <host|host:port|url> [--json] [--timeout 15s]
-  nuntius ping <host> [--count 4] [--probe-timeout 2s] [--json]
-  nuntius trace <host> [--max-hops 20] [--probe-timeout 2s] [--json]
-  nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
+  nuntius ping <host> [-4|-6] [--count 4] [--probe-timeout 2s] [--json]
+  nuntius trace <host> [-4|-6] [--max-hops 20] [--probe-timeout 2s] [--json]
+  nuntius path <host> [-4|-6] [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
   nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
   nuntius history [--limit 10] [--json]
   nuntius node add|rename|group|list|observe|export|import|compare|comparisons
@@ -876,6 +881,7 @@ Path diagnostics:
   ping  measures ICMP reachability, packet loss, RTT, and jitter.
   trace shows the hop path using tracert/traceroute (tracepath fallback on Linux).
   path combines ping quality and route tracing into one report.
+  -4, -6 or --family ipv4|ipv6 picks the address family. A missing family is an error.
 
 Devices:
   node add NAME registers this device with a random permanent ID. Nothing is sent anywhere.

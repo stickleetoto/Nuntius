@@ -38,6 +38,16 @@ type Config struct {
 	Hosts     []string  `json:"hosts"`
 	// CertificateDays is the lifetime of device certificates.
 	CertificateDays int `json:"certificate_days"`
+	// Listen is nil until the user saves addresses for hub serve.
+	Listen *Listen `json:"listen,omitempty"`
+}
+
+// Listen holds the addresses of a hub that starts without options, such as a
+// service. An empty Enroll closes enrollment.
+type Listen struct {
+	Reports     string `json:"reports"`
+	Enroll      string `json:"enroll,omitempty"`
+	AllowRemote bool   `json:"allow_remote"`
 }
 
 type State struct {

@@ -19,6 +19,17 @@ Set up the agent or hub before you start it. The service uses the program that r
 
 After an error the service manager waits 30 seconds and starts the service again. Exit code 78 means that the hub refused the device permanently, and there is no restart. `service status` shows this. Enroll the device again, then start the service.
 
+## Hub addresses
+
+A registration contains no options. Save the addresses in the hub itself, otherwise it listens on this machine only:
+
+```bash
+nuntius hub configure --listen 192.0.2.10:8743 --enroll-listen 192.0.2.10:8744 --allow-remote
+nuntius hub configure          # shows what a start without options uses
+```
+
+`--no-enroll` closes the enrollment port. Restart the service afterwards.
+
 ## Linux
 
 Without further options the service belongs to your user and uses your state directory. It ends when you log out. Run `loginctl enable-linger` to keep it running.
@@ -29,14 +40,6 @@ Without further options the service belongs to your user and uses your state dir
 sudo -u nuntius NUNTIUS_HOME=/var/lib/nuntius nuntius agent COMMAND   # set it up
 sudo systemctl enable --now nuntius-agent
 journalctl -u nuntius-agent
-```
-
-The hub listens on this machine only unless `hub serve` gets other options. The registration contains no options, so add them with `sudo systemctl edit nuntius-hub`:
-
-```ini
-[Service]
-ExecStart=
-ExecStart=/usr/bin/nuntius hub serve OPTIONS
 ```
 
 The units drop all capabilities and block new privileges. On a distribution where `ping` needs a file capability, a system service cannot use it.

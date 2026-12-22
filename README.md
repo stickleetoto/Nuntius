@@ -33,7 +33,7 @@ nuntius check <target name> [--json]
 nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
 nuntius history [--limit 10] [--json]
 nuntius node add|rename|group|list|observe|export|import|compare|comparisons|forget
-nuntius hub init|hosts|code|serve|nodes|compare|revoke|audit
+nuntius hub init|hosts|code|serve|configure|nodes|compare|revoke|audit
 nuntius agent enroll|run|status
 nuntius service install|uninstall|start|stop|status [agent|hub] [--system]
 nuntius update check|apply|rollback

@@ -13,6 +13,7 @@ import (
 
 	"nuntius/internal/agent"
 	"nuntius/internal/core/model"
+	"nuntius/internal/hub"
 )
 
 type safeBuffer struct {
@@ -98,7 +99,7 @@ func TestHubAndAgentCommands(t *testing.T) {
 	hubSide.fail(t, "hub", "revoke", "pi")
 	pi.run(t, "agent", "run", "--once")
 	hubSide.run(t, "hub", "revoke", "pi", "--yes")
-	if err := pi.fail(t, "agent", "run", "--once"); !errors.As(err, new(*agent.RefusedError)) {
+	if err := pi.fail(t, "agent", "run", "--once"); !errors.As(err, new(*agent.RefusedError)) || exitCode(err) != 78 {
 		t.Fatal(err)
 	}
 	audit := hubSide.run(t, "hub", "audit")
@@ -120,5 +121,37 @@ func TestUntimedCommands(t *testing.T) {
 		if got := untimed(strings.Fields(line)); got != want {
 			t.Errorf("%s: %v", line, got)
 		}
+	}
+}
+
+func TestHubStartsWithSavedAddresses(t *testing.T) {
+	d := newDevice(t, model.NetworkState{})
+	d.fail(t, "hub", "configure")
+	d.run(t, "hub", "init")
+	if text := d.run(t, "hub", "configure"); !strings.Contains(text, hub.DefaultListen) || !strings.Contains(text, "connect: false") {
+		t.Fatal(text)
+	}
+	d.fail(t, "hub", "configure", "--listen", "192.0.2.10:8743")
+	d.fail(t, "hub", "configure", "--listen", "192.0.2.10:8743", "--allow-remote") // no usable name yet
+	d.fail(t, "hub", "configure", "--listen", "127.0.0.1")
+	d.run(t, "hub", "configure", "--listen", "127.0.0.1:0", "--no-enroll")
+
+	var output safeBuffer
+	server := *d.App
+	server.err = &output
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- server.Run(ctx, []string{"hub", "serve"}) }()
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(output.String(), "Ctrl+C") && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if text := output.String(); strings.Contains(text, ":8743") || !strings.Contains(text, "enrollment  closed") {
+		t.Fatal(text)
+	}
+	if text := d.run(t, "hub", "audit"); !strings.Contains(text, "hub_configure") {
+		t.Fatal(text)
 	}
 }

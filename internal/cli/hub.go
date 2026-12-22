@@ -13,7 +13,9 @@ import (
 
 	"nuntius/internal/core/model"
 	"nuntius/internal/hub"
+	"nuntius/internal/osservice"
 	"nuntius/internal/pki"
+	"nuntius/internal/storage/hubstore"
 )
 
 const hubUsage = `usage:
@@ -21,6 +23,7 @@ const hubUsage = `usage:
   nuntius hub hosts [NAME[,NAME]]
   nuntius hub code [NAME] [--group G] [--ttl 10m] | --node DEVICE [--ttl 10m]
   nuntius hub serve [--listen ADDR] [--enroll-listen ADDR | --no-enroll] [--allow-remote]
+  nuntius hub configure [the same options, for a hub that starts without any]
   nuntius hub nodes
   nuntius hub compare <device> <device> <target> [--since 24h]
   nuntius hub revoke <device> [--yes]
@@ -31,7 +34,7 @@ func (a *App) runHub(ctx context.Context, args []string, jsonMode bool) error {
 		return errors.New(hubUsage)
 	}
 	commands := map[string]func(context.Context, []string, bool) error{
-		"init": a.hubInit, "hosts": a.hubHosts, "code": a.hubCode, "serve": a.hubServe,
+		"init": a.hubInit, "hosts": a.hubHosts, "code": a.hubCode, "serve": a.hubServe, "configure": a.hubConfigure,
 		"nodes": a.hubNodes, "compare": a.hubCompare, "revoke": a.hubRevoke, "audit": a.hubAudit,
 	}
 	run, ok := commands[args[0]]
@@ -126,25 +129,87 @@ func (a *App) hubCode(ctx context.Context, args []string, jsonMode bool) error {
 	return nil
 }
 
-func (a *App) hubServe(ctx context.Context, args []string, _ bool) error {
+// listenOptions returns nil when args contains no option at all.
+func listenOptions(command string, args []string) (*hubstore.Listen, error) {
 	o, err := parseOptions(args, []string{"--listen", "--enroll-listen"}, []string{"--no-enroll", "--allow-remote"})
+	if err != nil {
+		return nil, err
+	}
+	if len(o.args) != 0 || o.flags["--no-enroll"] && o.values["--enroll-listen"] != "" {
+		return nil, fmt.Errorf("usage: nuntius hub %s [--listen ADDR] [--enroll-listen ADDR | --no-enroll] [--allow-remote]", command)
+	}
+	if len(args) == 0 {
+		return nil, nil
+	}
+	listen := defaultListen()
+	listen.AllowRemote = o.flags["--allow-remote"]
+	if value := o.values["--listen"]; value != "" {
+		listen.Reports = value
+	}
+	if value := o.values["--enroll-listen"]; value != "" {
+		listen.Enroll = value
+	}
+	if o.flags["--no-enroll"] {
+		listen.Enroll = ""
+	}
+	return &listen, nil
+}
+
+func defaultListen() hubstore.Listen {
+	return hubstore.Listen{Reports: hub.DefaultListen, Enroll: hub.DefaultEnrollListen}
+}
+
+func (a *App) hubConfigure(ctx context.Context, args []string, jsonMode bool) error {
+	listen, err := listenOptions("configure", args)
 	if err != nil {
 		return err
 	}
-	if len(o.args) != 0 || o.flags["--no-enroll"] && o.values["--enroll-listen"] != "" {
-		return errors.New("usage: nuntius hub serve [--listen ADDR] [--enroll-listen ADDR | --no-enroll] [--allow-remote]")
+	if listen != nil {
+		if err := a.hubAdmin().Configure(ctx, *listen); err != nil {
+			return err
+		}
+	} else if listen, err = a.savedListen(ctx); err != nil {
+		return err
 	}
-	options := hub.Options{Store: a.hub, Listen: hub.DefaultListen, EnrollListen: hub.DefaultEnrollListen, AllowRemote: o.flags["--allow-remote"], Log: a.err}
-	if value := o.values["--listen"]; value != "" {
-		options.Listen = value
+	if jsonMode {
+		return a.printValue(listen, true)
 	}
-	if value := o.values["--enroll-listen"]; value != "" {
-		options.EnrollListen = value
+	enroll := "closed"
+	if listen.Enroll != "" {
+		enroll = listen.Enroll
 	}
-	if o.flags["--no-enroll"] {
-		options.EnrollListen = ""
+	fmt.Fprintf(a.out, "Without options, hub serve and the hub service use:\n  reports     %s\n  enrollment  %s\n  other machines may connect: %t\n", listen.Reports, enroll, listen.AllowRemote)
+	if len(args) > 0 {
+		fmt.Fprintln(a.out, "Restart a running hub to use the new addresses.")
 	}
-	server, err := hub.New(ctx, options)
+	return nil
+}
+
+func (a *App) savedListen(ctx context.Context) (*hubstore.Listen, error) {
+	config, err := a.hub.Config(ctx)
+	if err != nil || config.Listen != nil {
+		return config.Listen, err
+	}
+	listen := defaultListen()
+	return &listen, nil
+}
+
+func (a *App) hubServe(ctx context.Context, args []string, _ bool) error {
+	listen, err := listenOptions("serve", args)
+	if err != nil {
+		return err
+	}
+	return a.runRole(ctx, osservice.Hub, func(ctx context.Context) error { return a.serveHub(ctx, listen) })
+}
+
+func (a *App) serveHub(ctx context.Context, listen *hubstore.Listen) error {
+	if listen == nil {
+		var err error
+		if listen, err = a.savedListen(ctx); err != nil {
+			return err
+		}
+	}
+	server, err := hub.New(ctx, hub.Options{Store: a.hub, Listen: listen.Reports, EnrollListen: listen.Enroll, AllowRemote: listen.AllowRemote, Log: a.err})
 	if err != nil {
 		return err
 	}

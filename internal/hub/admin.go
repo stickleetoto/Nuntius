@@ -33,12 +33,13 @@ const (
 
 // Audit actions and outcomes.
 const (
-	ActionInit   = "hub_init"
-	ActionCode   = "code_create"
-	ActionEnroll = "enroll"
-	ActionRenew  = "renew"
-	ActionRevoke = "revoke"
-	ActionReport = "report"
+	ActionInit      = "hub_init"
+	ActionConfigure = "hub_configure"
+	ActionCode      = "code_create"
+	ActionEnroll    = "enroll"
+	ActionRenew     = "renew"
+	ActionRevoke    = "revoke"
+	ActionReport    = "report"
 
 	OutcomeOK      = "ok"
 	OutcomeRefused = "refused"
@@ -79,6 +80,25 @@ func (a Admin) SetHosts(ctx context.Context, hosts []string) ([]string, error) {
 		return nil, err
 	}
 	return hosts, a.Store.UpdateConfig(ctx, func(c *hubstore.Config) { c.Hosts = hosts })
+}
+
+// Configure saves the addresses for a hub that starts without options.
+func (a Admin) Configure(ctx context.Context, listen hubstore.Listen) error {
+	config, err := a.Store.Config(ctx)
+	if err != nil {
+		return err
+	}
+	for _, address := range []string{listen.Reports, listen.Enroll} {
+		if address != "" {
+			if err := checkListen(address, listen.AllowRemote, config.Hosts); err != nil {
+				return err
+			}
+		}
+	}
+	if err := a.Store.UpdateConfig(ctx, func(c *hubstore.Config) { c.Listen = &listen }); err != nil {
+		return err
+	}
+	return a.audit(ctx, model.AuditEntry{Action: ActionConfigure})
 }
 
 // NormalizeHosts accepts host names and IP addresses without ports.

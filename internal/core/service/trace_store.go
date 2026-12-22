@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,23 +61,26 @@ func (s TraceService) Save(ctx context.Context, trace model.TraceResult, name st
 	return saved, s.Storage.SaveTrace(ctx, saved)
 }
 
+// List returns the readable traces together with a port.DamagedError when some
+// were skipped.
 func (s TraceService) List(ctx context.Context, limit int) ([]model.TraceSummary, error) {
 	traces, err := s.Storage.Traces(ctx, limit)
-	if err != nil {
+	if _, damaged := err.(*port.DamagedError); err != nil && !damaged {
 		return nil, err
 	}
 	out := make([]model.TraceSummary, len(traces))
 	for i, trace := range traces {
 		out[i] = summarizeTrace(trace)
 	}
-	return out, nil
+	return out, err
 }
 
 // Get accepts an ID or a name.
 func (s TraceService) Get(ctx context.Context, ref string) (model.SavedTrace, error) {
 	ref = strings.TrimSpace(ref)
 	traces, err := s.Storage.Traces(ctx, 0)
-	if err != nil {
+	damaged, _ := err.(*port.DamagedError)
+	if err != nil && damaged == nil {
 		return model.SavedTrace{}, err
 	}
 	for _, trace := range traces {
@@ -84,12 +88,17 @@ func (s TraceService) Get(ctx context.Context, ref string) (model.SavedTrace, er
 			return trace, nil
 		}
 	}
+	if damaged != nil && slices.Contains(damaged.IDs(), ref) {
+		return model.SavedTrace{}, damaged
+	}
 	return model.SavedTrace{}, fmt.Errorf("saved trace %q: %w", ref, port.ErrNotFound)
 }
 
 func (s TraceService) Remove(ctx context.Context, ref string) (model.SavedTrace, error) {
 	trace, err := s.Get(ctx, ref)
-	if err != nil {
+	if _, damaged := err.(*port.DamagedError); damaged {
+		trace.ID = strings.TrimSpace(ref) // only its ID is still known
+	} else if err != nil {
 		return model.SavedTrace{}, err
 	}
 	return trace, s.Storage.RemoveTrace(ctx, trace.ID)

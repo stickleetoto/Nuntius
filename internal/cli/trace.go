@@ -137,7 +137,7 @@ func (a *App) runTraces(ctx context.Context, args []string, jsonMode bool) error
 		return errors.New(tracesUsage)
 	}
 	items, err := a.traces.List(ctx, limit)
-	if err != nil {
+	if err := a.reportDamaged(err); err != nil {
 		return err
 	}
 	if jsonMode {

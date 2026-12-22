@@ -78,3 +78,30 @@ func TestTraceNameIsCheckedBeforeProbing(t *testing.T) {
 		d.fail(t, append([]string{"trace", "192.0.2.80"}, args...)...)
 	}
 }
+
+func TestDamagedTraceCanBeRemoved(t *testing.T) {
+	d := newDevice(t, model.NetworkState{})
+	d.path.Probe = &scriptedProbe{routes: [][]string{{"192.0.2.1", "192.0.2.80"}, {"192.0.2.1", "192.0.2.80"}}}
+	d.run(t, "trace", "192.0.2.80", "--save", "--name", "good")
+	var saved model.SavedTrace
+	if err := json.Unmarshal([]byte(d.run(t, "trace", "192.0.2.80", "--save", "--json")), &saved); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(d.root, "checks", "traces", "*"+saved.ID+".json"))
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	if err := os.WriteFile(files[0], []byte(`{"cut`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if text := d.run(t, "traces"); !strings.Contains(text, `"good"`) || !strings.Contains(d.err.String(), "skipped damaged file") {
+		t.Fatal(text, d.err)
+	}
+	d.run(t, "traces", "show", "good")
+	d.fail(t, "traces", "show", saved.ID)
+	d.run(t, "traces", "remove", saved.ID)
+	d.err.Reset()
+	if d.run(t, "traces"); d.err.Len() != 0 {
+		t.Fatal(d.err)
+	}
+}

@@ -40,7 +40,7 @@ func (c *Checks) SaveTrace(ctx context.Context, trace model.SavedTrace) error {
 	defer release()
 	if trace.Name != "" {
 		stored, err := c.Traces(ctx, 0)
-		if err != nil {
+		if _, damaged := err.(*port.DamagedError); err != nil && !damaged {
 			return err
 		}
 		for _, other := range stored {
@@ -53,9 +53,11 @@ func (c *Checks) SaveTrace(ctx context.Context, trace model.SavedTrace) error {
 	return err
 }
 
+// Traces returns the readable traces together with a port.DamagedError when
+// some were skipped.
 func (c *Checks) Traces(ctx context.Context, limit int) ([]model.SavedTrace, error) {
 	traces, err := records.Load[model.SavedTrace](ctx, c.traces(), limit)
-	if err != nil {
+	if _, damaged := err.(*port.DamagedError); err != nil && !damaged {
 		return nil, err
 	}
 	for _, trace := range traces {
@@ -63,7 +65,7 @@ func (c *Checks) Traces(ctx context.Context, limit int) ([]model.SavedTrace, err
 			return nil, fmt.Errorf("saved trace %s is from an unsupported version", trace.ID)
 		}
 	}
-	return traces, nil
+	return traces, err
 }
 
 func (c *Checks) RemoveTrace(ctx context.Context, id string) error {

@@ -40,7 +40,7 @@ func (s *Server) callCheckTool(ctx context.Context, name string, args map[string
 			return nil, argumentError{err}
 		}
 		traces, err := s.deps.Traces.List(ctx, limit)
-		return map[string]any{"traces": traces}, err
+		return withSkipped(map[string]any{"traces": traces}, err)
 	case "nuntius_saved_trace":
 		return s.deps.Traces.Get(ctx, text[0])
 	case "nuntius_trace_diff":

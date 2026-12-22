@@ -15,6 +15,7 @@ import (
 )
 
 func TestExportCanBeReadAgain(t *testing.T) {
+	t.Parallel()
 	s := New(t.TempDir())
 	want := []model.Measurement{
 		measurement(1, nodeID(1), "web, \"main\"", today, 0.1+0.2, 1e-9, 0),

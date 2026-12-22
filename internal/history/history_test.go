@@ -40,6 +40,7 @@ func save(t *testing.T, s *Store, node string, batch ...model.Measurement) {
 }
 
 func TestDevicesAreIndependent(t *testing.T) {
+	t.Parallel()
 	s := New(t.TempDir())
 	at := today.Add(time.Hour)
 	// The same ID and time from two devices must not collide.
@@ -63,6 +64,7 @@ func TestDevicesAreIndependent(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
+	t.Parallel()
 	valid := measurement(1, nodeID(1), "web", today, 1, 2)
 	valid.Attempts, valid.Failures = 3, map[string]int{"timeout": 1}
 	if err := Validate(valid); err != nil {
@@ -90,6 +92,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestSummaryCountsFailuresAndGaps(t *testing.T) {
+	t.Parallel()
 	var all []model.Measurement
 	n := 0
 	for minute := 0; minute < 120; minute += 5 {
@@ -117,6 +120,7 @@ func TestSummaryCountsFailuresAndGaps(t *testing.T) {
 }
 
 func TestCoverageCrossesMidnight(t *testing.T) {
+	t.Parallel()
 	m := measurement(1, nodeID(1), "web", today.Add(-10*time.Minute), 1)
 	m.IntervalSeconds = 3600
 	next := measurement(2, nodeID(1), "web", today.Add(50*time.Minute), 1)
@@ -128,6 +132,7 @@ func TestCoverageCrossesMidnight(t *testing.T) {
 }
 
 func TestPercentileFromBuckets(t *testing.T) {
+	t.Parallel()
 	random := rand.New(rand.NewPCG(1, 2))
 	var hours []model.Hourly
 	var values []float64
@@ -154,6 +159,7 @@ func TestPercentileFromBuckets(t *testing.T) {
 }
 
 func TestLateReportsUpdateTheSummary(t *testing.T) {
+	t.Parallel()
 	s := New(t.TempDir())
 	at := today.Add(-48 * time.Hour)
 	save(t, s, nodeID(1), measurement(1, nodeID(1), "web", at, 10))
@@ -175,6 +181,7 @@ func TestLateReportsUpdateTheSummary(t *testing.T) {
 
 // The integration scenario of the v1.1 specification.
 func TestThirtyDaysWithRetention(t *testing.T) {
+	t.Parallel()
 	s := New(t.TempDir())
 	if err := s.SetPolicy(Policy{RawDays: 30, SummaryDays: 60, ChangeDays: 60, MaxBytes: 1 << 30}); err != nil {
 		t.Fatal(err)
@@ -284,6 +291,7 @@ func TestThirtyDaysWithRetention(t *testing.T) {
 }
 
 func TestExpiredEntriesAreRefused(t *testing.T) {
+	t.Parallel()
 	s := New(t.TempDir())
 	old := measurement(1, nodeID(1), "web", today.Add(-31*24*time.Hour), 1)
 	if _, err := s.AppendMeasurements(ctx, nodeID(1), []model.Measurement{old}); !errors.Is(err, ErrExpired) {
@@ -292,6 +300,7 @@ func TestExpiredEntriesAreRefused(t *testing.T) {
 }
 
 func TestUsageAndPolicy(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := New(dir)
 	if u, err := s.Usage(ctx); err != nil || u.Bytes != 0 || u.Full || u.Warning {

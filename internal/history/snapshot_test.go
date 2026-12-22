@@ -22,6 +22,7 @@ func everything(t *testing.T, s *Store) (out []model.Measurement) {
 }
 
 func TestSnapshotIsOneMomentWhileDevicesReport(t *testing.T) {
+	t.Parallel()
 	s := New(t.TempDir())
 	for device := 1; device <= 3; device++ {
 		for n := range 20 {

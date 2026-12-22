@@ -53,6 +53,10 @@ func TestGoldenDefinitions(t *testing.T) {
 	golden(t, "agent-user.service", must(t, unit, err))
 	unit, err = SystemdUnit(systemHub)
 	golden(t, "hub-system.service", must(t, unit, err))
+	systemAgent := systemHub
+	systemAgent.Role = Agent
+	unit, err = SystemdUnit(systemAgent)
+	golden(t, "agent-system.service", must(t, unit, err))
 	plist, err := LaunchdPlist(macAgent)
 	golden(t, "agent.plist", must(t, plist, err))
 	service, err := WindowsDefinition(winAgent)

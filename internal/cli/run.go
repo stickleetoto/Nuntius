@@ -25,14 +25,15 @@ import (
 const defaultCommandTimeout = 60 * time.Second
 
 type App struct {
-	out    io.Writer
-	err    io.Writer
-	info   service.InfoService
-	snap   service.SnapshotService
-	diff   service.DiffService
-	doctor service.DoctorService
-	watch  service.WatchService
-	path   service.PathService
+	out         io.Writer
+	err         io.Writer
+	info        service.InfoService
+	snap        service.SnapshotService
+	diff        service.DiffService
+	doctor      service.DoctorService
+	watch       service.WatchService
+	environment service.EnvironmentService
+	path        service.PathService
 }
 
 func New(out, errOut io.Writer) (*App, error) {
@@ -44,14 +45,15 @@ func New(out, errOut io.Writer) (*App, error) {
 	pathProbe := platform.NewPathProbe()
 	store := jsonstore.New(root)
 	return &App{
-		out:    out,
-		err:    errOut,
-		info:   service.InfoService{Collector: collector},
-		snap:   service.SnapshotService{Collector: collector, Storage: store},
-		diff:   service.DiffService{Storage: store},
-		doctor: service.DoctorService{Collector: collector, Timeout: 4 * time.Second},
-		watch:  service.WatchService{Collector: collector, Storage: store},
-		path:   service.PathService{Probe: pathProbe},
+		out:         out,
+		err:         errOut,
+		info:        service.InfoService{Collector: collector},
+		snap:        service.SnapshotService{Collector: collector, Storage: store},
+		diff:        service.DiffService{Storage: store},
+		doctor:      service.DoctorService{Collector: collector, Timeout: 4 * time.Second},
+		watch:       service.WatchService{Collector: collector, Storage: store},
+		environment: service.EnvironmentService{Probe: platform.EnvironmentProbe{}},
+		path:        service.PathService{Probe: pathProbe},
 	}, nil
 }
 
@@ -84,6 +86,8 @@ func (a *App) Run(parent context.Context, args []string) error {
 	case "version", "--version":
 		fmt.Fprintln(a.out, version.Version)
 		return nil
+	case "env":
+		return a.runEnvironment(ctx, args[1:], parsed.json)
 	case "info":
 		state, err := a.info.Get(ctx)
 		if err != nil {
@@ -821,6 +825,7 @@ func (a *App) printHelp() {
 Cross-platform network state inspection, diff, diagnosis, and MCP access.
 
 Usage:
+  nuntius env [--show-wifi] [--json]
   nuntius info [--json] [--timeout 15s]
   nuntius dns [--json]
   nuntius routes [--json]

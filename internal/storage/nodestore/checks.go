@@ -1,0 +1,83 @@
+package nodestore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
+	"nuntius/internal/core/service"
+	"nuntius/internal/storage/records"
+)
+
+// MaxTraces is the number of saved traces kept per device.
+const MaxTraces = 200
+
+// Checks keeps what belongs to active measurements: saved traces, approved
+// targets and approved resolvers.
+type Checks struct{ files Store }
+
+// NewChecks uses the checks directory below the Nuntius state root.
+func NewChecks(root string) *Checks { return &Checks{files: Store{dir: filepath.Join(root, "checks")}} }
+
+func (c *Checks) traces() records.Dir {
+	return records.Dir{Path: filepath.Join(c.files.dir, "traces"), Max: MaxTraces}
+}
+
+func (c *Checks) SaveTrace(ctx context.Context, trace model.SavedTrace) error {
+	if !service.ValidID(service.TraceIDPrefix, trace.ID) {
+		return errors.New("invalid trace ID")
+	}
+	release, err := c.files.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if trace.Name != "" {
+		stored, err := c.Traces(ctx, 0)
+		if err != nil {
+			return err
+		}
+		for _, other := range stored {
+			if strings.EqualFold(other.Name, trace.Name) {
+				return fmt.Errorf("a saved trace is already named %q", other.Name)
+			}
+		}
+	}
+	_, err = c.traces().Add(ctx, records.Key{At: trace.SavedAt, ID: trace.ID}, trace)
+	return err
+}
+
+func (c *Checks) Traces(ctx context.Context, limit int) ([]model.SavedTrace, error) {
+	traces, err := records.Load[model.SavedTrace](ctx, c.traces(), limit)
+	if err != nil {
+		return nil, err
+	}
+	for _, trace := range traces {
+		if trace.Version != service.SavedTraceVersion {
+			return nil, fmt.Errorf("saved trace %s is from an unsupported version", trace.ID)
+		}
+	}
+	return traces, nil
+}
+
+func (c *Checks) RemoveTrace(ctx context.Context, id string) error {
+	release, err := c.files.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	keys, err := c.traces().Keys()
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if key.ID == id {
+			return c.traces().Remove(key)
+		}
+	}
+	return fmt.Errorf("saved trace %q: %w", id, port.ErrNotFound)
+}

@@ -345,6 +345,11 @@ func (s ImportService) Import(ctx context.Context, o model.Observation, alias st
 		}
 	case err != nil:
 		return result, err
+	case node.OS == "" && node.Arch == "":
+		// Registered by ID only, before its first observation.
+		if node, err = s.Nodes.setPlatform(ctx, node.ID, o.Source); err != nil {
+			return result, err
+		}
 	}
 	result.Alias = node.Alias
 	added, err := s.Observations.SaveObservation(ctx, o)

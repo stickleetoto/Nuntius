@@ -117,6 +117,13 @@ func (s NodeService) SetGroup(ctx context.Context, ref, group string) (model.Nod
 	})
 }
 
+func (s NodeService) setPlatform(ctx context.Context, id string, source model.ObservationSource) (model.Node, error) {
+	return s.edit(ctx, id, func(_ []model.Node, node *model.Node) error {
+		node.OS, node.Arch = source.OS, source.Arch
+		return nil
+	})
+}
+
 func (s NodeService) edit(ctx context.Context, ref string, change func([]model.Node, *model.Node) error) (model.Node, error) {
 	var updated model.Node
 	err := s.Storage.UpdateNodes(ctx, func(nodes []model.Node) ([]model.Node, error) {

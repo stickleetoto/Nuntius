@@ -194,3 +194,22 @@ func TestParallelImportsRegisterOnce(t *testing.T) {
 		t.Fatal(len(index), count, err)
 	}
 }
+
+func TestImportFillsUnknownPlatform(t *testing.T) {
+	s, node := New(t.TempDir()), service.NewID("node")
+	nodes := service.NodeService{Storage: s}
+	if _, err := nodes.Add(ctx, model.Node{ID: node, Alias: "pi", Group: "lab"}); err != nil {
+		t.Fatal(err)
+	}
+	imports := service.ImportService{Nodes: nodes, Observations: s}
+	for i, source := range []model.ObservationSource{{OS: "linux", Arch: "arm64"}, {OS: "windows", Arch: "amd64"}} {
+		o := observation(node, int64(i))
+		o.Source = source
+		if _, err := imports.Import(ctx, o, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := nodes.Resolve(ctx, "pi"); err != nil || got.OS != "linux" || got.Arch != "arm64" || got.Group != "lab" {
+			t.Fatal(got, err)
+		}
+	}
+}

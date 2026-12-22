@@ -1,0 +1,74 @@
+name: Publish Nuntius v0.5.0
+on:
+  push:
+    branches: [release/v0.5.0]
+permissions:
+  contents: write
+concurrency: release-v0.5.0
+jobs:
+  release:
+    if: github.repository == 'stickleetoto/Nuntius'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the reviewed merge commit
+        run: |
+          git init -q
+          git fetch --depth 1 https://github.com/stickleetoto/Nuntius.git 728ec3c5890a5ba6dda46b59f20a8aa73c4100b2
+          git checkout --detach FETCH_HEAD
+      - name: Test and package six platforms
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 728ec3c5890a5ba6dda46b59f20a8aa73c4100b2
+          go version
+          go test -count=1 ./...
+          go test -race -count=1 ./...
+          go vet ./...
+          mkdir -p dist
+          for os in linux windows darwin; do
+            for arch in amd64 arm64; do
+              name="nuntius-v0.5.0-$os-$arch"
+              bin=nuntius
+              if [ "$os" = windows ]; then bin=nuntius.exe; fi
+              dir=$(mktemp -d)
+              CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$dir/$bin" ./cmd/nuntius
+              cp README.md CHANGELOG.md "$dir/"
+              if [ "$os-$arch" = linux-amd64 ]; then
+                test "$("$dir/$bin" version)" = 0.5.0
+                "$dir/$bin" history --json
+              fi
+              if [ "$os" = windows ]; then
+                zip -q -j "dist/$name.zip" "$dir"/*
+                unzip -tq "dist/$name.zip"
+              else
+                tar -C "$dir" -czf "dist/$name.tar.gz" "$bin" README.md CHANGELOG.md
+                tar -tzf "dist/$name.tar.gz"
+              fi
+            done
+          done
+          (cd dist && sha256sum *.zip *.tar.gz > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Publish verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: stickleetoto/Nuntius
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## Nuntius v0.5.0
+          
+          Inspect local links with `nuntius env`, record selected changes with `nuntius watch --dns --route --record`, and review the latest batches with `nuntius history --limit 5`.
+          
+          - Dual-stack route collection and family-aware diagnosis on Windows, Linux and macOS.
+          - Two new read-only MCP tools, `nuntius_env` and `nuntius_history`, bring the total to 16.
+          - Wi-Fi identifiers require the CLI flag `--show-wifi`. History recording is opt-in and retains up to 100 batches. Snapshot schema v1 remains compatible.
+          - Proxy metadata omits credentials. Failed collector queries no longer produce spurious watch changes.
+          
+          ## Downloads
+          
+          Use **windows-amd64** for most Intel/AMD Windows PCs, **darwin-arm64** for Apple silicon, or **linux-arm64** for 64-bit Raspberry Pi OS. Check the archive against `SHA256SUMS`. The binaries are unsigned. Wi-Fi details depend on OS permissions and language. Native Windows and macOS Wi-Fi testing is still pending.
+          
+          [Changes since v0.4.0](https://github.com/stickleetoto/Nuntius/compare/v0.4.0...v0.5.0) · [Usage](https://github.com/stickleetoto/Nuntius/blob/v0.5.0/README.md)
+          NOTES
+          gh release create v0.5.0 dist/* --target 728ec3c5890a5ba6dda46b59f20a8aa73c4100b2 --title 'Nuntius v0.5.0 — Network Diagnostics CLI' --notes-file "$RUNNER_TEMP/notes.md" --latest
+          gh release view v0.5.0 --json isDraft,isPrerelease,assets,url

@@ -51,6 +51,12 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, action string
 		replyError(w, http.StatusForbidden, code, message)
 		return d, false
 	}
+	// The handshake checked this too, but a connection can outlive a certificate.
+	// Both dates come from the hub clock, so there is no difference to tolerate.
+	if s.now().After(certificate.NotAfter) {
+		w.Header().Set("Connection", "close")
+		return refuse(hubapi.CodeExpired, "the device certificate has expired")
+	}
 	i := slices.IndexFunc(state.Nodes, func(n model.HubNode) bool { return n.ID == id })
 	if i < 0 {
 		return refuse(hubapi.CodeUnknownNode, "this device is not enrolled")

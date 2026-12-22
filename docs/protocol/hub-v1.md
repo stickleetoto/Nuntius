@@ -43,6 +43,7 @@ The request holds a new certificate request, the answer the new certificate. The
 | 408 | `incomplete_request` | Keeps the queue and retries. The body stalled or broke off |
 | 403 | `enrollment_refused` | Stops. The user needs a new code |
 | 403 | `revoked`, `not_enrolled` | Stops with exit code 78 |
+| 403 | `certificate_expired` | Keeps the queue and retries. The user needs a new code unless a clock is wrong |
 | 429 | `rate_limited` | Waits for `Retry-After`. The hub closes the connection |
 | 503 | `unavailable` | Keeps the queue and retries |
 

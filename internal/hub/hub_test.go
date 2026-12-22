@@ -478,6 +478,26 @@ func TestReportPortNeedsHubCertificate(t *testing.T) {
 	}
 }
 
+func TestExpiredCertificateIsRefused(t *testing.T) {
+	h := startHub(t, Limits{})
+	d := h.mustEnroll("pi")
+	lifetime := DefaultCertDays * 24 * time.Hour
+	h.skew.Store(int64(lifetime - time.Hour))
+	if _, status, code := h.report(d, observation(t, d.id)); status != http.StatusOK {
+		t.Fatal(status, code)
+	}
+	h.skew.Store(int64(lifetime + time.Minute))
+	if _, status, code := h.report(d, observation(t, d.id)); status != http.StatusForbidden || code != hubapi.CodeExpired {
+		t.Fatal("on the open connection: ", status, code)
+	}
+	if _, err := h.dial(d); err == nil {
+		t.Fatal("on a new connection")
+	}
+	if n := h.refusals("certificate_expired"); n != 2 {
+		t.Fatal(n, "refusals in the audit trail")
+	}
+}
+
 // The hub makes a new certificate at every start.
 func TestSlowDeviceClockIsAccepted(t *testing.T) {
 	h := startHub(t, Limits{})

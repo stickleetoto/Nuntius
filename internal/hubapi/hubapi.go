@@ -89,6 +89,7 @@ const (
 	CodeUnknownNode = "not_enrolled"
 	CodeLimited     = "rate_limited"
 	CodeIncomplete  = "incomplete_request"
+	CodeExpired     = "certificate_expired"
 	CodeUnavailable = "unavailable"
 )
 

@@ -58,6 +58,23 @@ func TestEgressOverridesRouteMetric(t *testing.T) {
 	}
 }
 
+// Full-tunnel VPNs either split the default route in two halves or leave the
+// physical default route in place and use a policy rule.
+func TestFullTunnelIsTheDefaultLink(t *testing.T) {
+	halves := []model.Route{{Destination: "0.0.0.0/1", Interface: "tun0"}, {Destination: "128.0.0.0/1", Interface: "tun0"}}
+	physical := sampleState().Routes
+	for name, routes := range map[string][]model.Route{"halves": halves, "halves over physical": append(halves, physical...), "policy rule": physical} {
+		state := sampleState()
+		state.Interfaces = append(state.Interfaces, model.NetworkInterface{Name: "tun0", MTU: 1420, Flags: []string{"up"}})
+		state.Routes = routes
+		kinds := map[string]model.LinkKind{"tun0": model.LinkTunnel}
+		o := BuildObservation(NewID("node"), state, LinkFacts{Kinds: kinds, EgressIPv4: "tun0"}, model.DetailBasic)
+		if link := routeLink(o, o.Routes.IPv4); o.Routes.IPv4.Default != model.Present || link.Kind != model.LinkTunnel || link.MTU != 1420 {
+			t.Errorf("%s: %#v %#v", name, o.Routes.IPv4, link)
+		}
+	}
+}
+
 func TestExtendedObservationListsOnlyConsentedFields(t *testing.T) {
 	o := BuildObservation(NewID("node"), sampleState(), LinkFacts{Kinds: sampleKinds}, model.DetailExtended)
 	data, _ := json.Marshal(o)

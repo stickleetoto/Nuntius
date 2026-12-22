@@ -88,15 +88,15 @@ func BuildObservation(nodeID string, state model.NetworkState, facts LinkFacts, 
 		o.Missing = append(o.Missing, model.MissingField{Field: field, Reason: reason})
 	}
 	route := func(field, prefix, egress string, failed bool) model.DefaultRoute {
-		if failed {
+		link, found := defaultInterface(state.Routes, prefix, egress)
+		if failed && egress == "" {
 			missing(field, model.MissingCollectorFailed)
 			return model.DefaultRoute{Default: model.PresenceUnknown}
 		}
-		best := bestDefaultRoute(state.Routes, prefix, egress)
-		if best == nil {
+		if !found {
 			return model.DefaultRoute{Default: model.Absent}
 		}
-		ref := refs[best.Interface]
+		ref := refs[link]
 		if ref == "" {
 			missing(field+".link", model.MissingUnresolved)
 		}
@@ -167,24 +167,23 @@ func hideMAC(text string) string {
 	return bare + macText.ReplaceAllString(text[len(bare):], "(hidden)")
 }
 
-// bestDefaultRoute prefers the interface the OS picks for outgoing traffic.
-// Route metrics alone can mislead: Windows adds a per-interface metric that is
-// not part of the route entry.
-func bestDefaultRoute(routes []model.Route, prefix, egress string) *model.Route {
+// defaultInterface prefers the interface the OS picks for outgoing traffic.
+// The route table alone can mislead: Windows adds a per-interface metric, and
+// VPNs use two half routes or a policy rule instead of a default route.
+func defaultInterface(routes []model.Route, prefix, egress string) (name string, found bool) {
+	if egress != "" {
+		return egress, true
+	}
 	var best *model.Route
 	for i := range routes {
-		route := &routes[i]
-		if route.Destination != prefix {
-			continue
-		}
-		if egress != "" && route.Interface == egress {
-			return route
-		}
-		if best == nil || route.Metric < best.Metric {
-			best = route
+		if routes[i].Destination == prefix && (best == nil || routes[i].Metric < best.Metric) {
+			best = &routes[i]
 		}
 	}
-	return best
+	if best == nil {
+		return "", false
+	}
+	return best.Interface, true
 }
 
 // Windows lists three deprecated site-local resolvers on every interface

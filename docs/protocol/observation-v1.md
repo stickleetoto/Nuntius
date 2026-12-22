@@ -40,6 +40,7 @@ All fields above are required except `routes.*.link`.
 | `links[].ref` | Kind and a counter. Real interface names are not used because they can contain a MAC address or a personal label |
 | `links[].mtu` | 0 means the platform reported no limit |
 | `routes.*.default` | `present`, `absent`, or `unknown` when the query failed |
+| `routes.*.link` | The link the system uses for outgoing traffic. With a full-tunnel VPN this is the tunnel, even if the route table has no default entry for it |
 | `dns.status` | `configured`, `none`, or `unknown`. Windows placeholder resolvers (`fec0::/10`) are not counted |
 | `missing[].reason` | `collector_failed`, `unresolved`, `not_reported`. Error text is never included |
 

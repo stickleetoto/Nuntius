@@ -20,12 +20,14 @@ type WatchOptions struct {
 	Categories     []string
 	Count          int
 	AutoSnapshot   bool
+	RecordHistory  bool
 	SnapshotPrefix string
 }
 
 type WatchService struct {
 	Collector port.Collector
 	Storage   port.SnapshotStorage
+	History   port.HistoryStorage
 }
 
 func (s WatchService) Stream(ctx context.Context, opts WatchOptions, emit func(model.WatchBatch) error) error {
@@ -43,6 +45,9 @@ func (s WatchService) Stream(ctx context.Context, opts WatchOptions, emit func(m
 		return errors.New("watch auto-snapshot requires snapshot storage")
 	}
 
+	if opts.RecordHistory && s.History == nil {
+		return errors.New("watch recording requires history storage")
+	}
 	previous, err := s.Collector.Collect(ctx)
 	if err != nil {
 		return err
@@ -70,6 +75,11 @@ func (s WatchService) Stream(ctx context.Context, opts WatchOptions, emit func(m
 				batch.SnapshotName = name
 			}
 			if len(batch.Events) > 0 {
+				if opts.RecordHistory {
+					if err := s.History.Record(ctx, batch); err != nil {
+						return fmt.Errorf("record watch batch: %w", err)
+					}
+				}
 				if err := emit(batch); err != nil {
 					return err
 				}
@@ -214,4 +224,17 @@ func sanitizeSnapshotPrefix(prefix string) string {
 		}
 	}
 	return strings.Trim(b.String(), "-._")
+}
+
+const DefaultHistoryLimit = 10
+const MaxHistoryLimit = 100
+
+func (s WatchService) Recent(ctx context.Context, limit int) ([]model.WatchBatch, error) {
+	if limit < 1 || limit > MaxHistoryLimit {
+		return nil, fmt.Errorf("history limit must be between 1 and %d", MaxHistoryLimit)
+	}
+	if s.History == nil {
+		return nil, errors.New("history storage unavailable")
+	}
+	return s.History.Recent(ctx, limit)
 }

@@ -3,7 +3,6 @@
 package platform
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -31,11 +30,7 @@ func (darwinCollector) Collect(ctx context.Context) (model.NetworkState, error) 
 		return model.NetworkState{}, err
 	}
 	state := model.NetworkState{CapturedAt: time.Now().UTC(), Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Interfaces: ifs}
-	if routes, err := darwinRoutes(ctx); err == nil {
-		state.Routes = normalizeRoutes(routes)
-	} else {
-		state.Warnings = append(state.Warnings, "routes: "+err.Error())
-	}
+	state.Routes, state.Warnings = dualStackRoutes(ctx, darwinRoutes)
 	if dns, err := darwinDNS(ctx); err == nil {
 		state.DNS = dns
 	} else {
@@ -49,25 +44,16 @@ func (darwinCollector) Collect(ctx context.Context) (model.NetworkState, error) 
 	return state, nil
 }
 
-func darwinRoutes(ctx context.Context) ([]model.Route, error) {
-	out, err := exec.CommandContext(ctx, "netstat", "-rn", "-f", "inet").CombinedOutput()
+func darwinRoutes(ctx context.Context, ipv6 bool) ([]model.Route, error) {
+	family := "inet"
+	if ipv6 {
+		family = "inet6"
+	}
+	out, err := exec.CommandContext(ctx, "netstat", "-rn", "-f", family).Output()
 	if err != nil {
 		return nil, err
 	}
-	var routes []model.Route
-	s := bufio.NewScanner(strings.NewReader(string(out)))
-	for s.Scan() {
-		fields := strings.Fields(strings.TrimSpace(s.Text()))
-		if len(fields) < 6 || fields[0] == "Destination" {
-			continue
-		}
-		dst := fields[0]
-		if dst == "default" {
-			dst = "0.0.0.0/0"
-		}
-		routes = append(routes, model.Route{Destination: dst, Gateway: fields[1], Interface: fields[len(fields)-1], Raw: strings.Join(fields, " ")})
-	}
-	return routes, s.Err()
+	return parseNetstatRoutes(string(out), ipv6), nil
 }
 
 func darwinDNS(ctx context.Context) (model.DNSConfig, error) {

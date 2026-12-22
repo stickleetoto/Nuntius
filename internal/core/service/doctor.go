@@ -347,10 +347,16 @@ func localInterfaceCheck(state model.NetworkState) model.CheckResult {
 
 func targetRouteCheck(state model.NetworkState, resolved []string) model.CheckResult {
 	start := time.Now()
+	var has4, has6 bool
 	for _, targetText := range resolved {
 		target := net.ParseIP(targetText)
 		if target == nil {
 			continue
+		}
+		if target.To4() == nil {
+			has6 = true
+		} else {
+			has4 = true
 		}
 		if target.IsLoopback() {
 			return check("target_route", "route", model.CheckSkipped, start, "loopback target does not require routing", map[string]any{"target": target.String()})
@@ -372,6 +378,9 @@ func targetRouteCheck(state model.NetworkState, resolved []string) model.CheckRe
 		}
 	}
 	for _, warning := range state.Warnings {
+		if (!has4 && strings.HasPrefix(warning, "routes: 0.0.0.0/0:")) || (!has6 && strings.HasPrefix(warning, "routes: ::/0:")) {
+			continue
+		}
 		if strings.HasPrefix(strings.ToLower(warning), "routes:") {
 			return check("target_route", "route", model.CheckSkipped, start, "route information unavailable: "+strings.TrimSpace(strings.TrimPrefix(warning, "routes:")), nil)
 		}

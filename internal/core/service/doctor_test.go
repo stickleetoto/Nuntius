@@ -86,3 +86,17 @@ func TestRoutePrefixForTargetKeepsAddressFamiliesSeparate(t *testing.T) {
 		t.Fatal("IPv6 default route must not match IPv4 target")
 	}
 }
+
+func TestRouteWarningsAreFamilySpecific(t *testing.T) {
+	s := model.NetworkState{Warnings: []string{"routes: ::/0: unavailable"}}
+	if result := targetRouteCheck(s, []string{"192.0.2.50"}); result.Status != model.CheckFail {
+		t.Fatal(result)
+	}
+	if result := targetRouteCheck(s, []string{"2001:db8::1"}); result.Status != model.CheckSkipped {
+		t.Fatal(result)
+	}
+	s.Routes = []model.Route{{Destination: "::/0"}}
+	if result := targetRouteCheck(s, []string{"2001:db8::1"}); result.Status != model.CheckPass {
+		t.Fatal(result)
+	}
+}

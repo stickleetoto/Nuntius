@@ -36,6 +36,8 @@ func (Client) Query(ctx context.Context, server netip.AddrPort, name string, kin
 		reply, err = exchange(queryCtx, "tcp", server, wire, code)
 		if err == nil && reply.truncated {
 			err = errMalformed
+		} else if err != nil && !errors.Is(err, errMalformed) {
+			err = errNoStream
 		}
 	}
 	out.DurationMS = float64(time.Since(started).Microseconds()) / 1000
@@ -59,6 +61,8 @@ func outcome(reply answer, err error) model.DNSOutcome {
 	switch {
 	case errors.Is(err, errMalformed), errors.Is(err, errNotOurs), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return model.DNSMalformed
+	case errors.Is(err, errNoStream):
+		return model.DNSTruncated
 	case errors.As(err, &network) && network.Timeout():
 		return model.DNSTimeout
 	case err != nil:
@@ -72,7 +76,7 @@ func outcome(reply answer, err error) model.DNSOutcome {
 		return model.DNSAnswered
 	case 2:
 		return model.DNSServFail
-	case 3:
+	case rcodeNoName:
 		return model.DNSNoName
 	case 5:
 		return model.DNSRefused

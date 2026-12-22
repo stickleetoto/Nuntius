@@ -245,7 +245,7 @@ func (s NodeService) List(ctx context.Context) ([]model.NodeSummary, error) {
 func findNode(nodes []model.Node, ref string) (int, error) {
 	ref = strings.TrimSpace(ref)
 	for i, node := range nodes {
-		if node.ID == ref || strings.EqualFold(node.Alias, ref) {
+		if node.ID == ref || sameAlias(node.Alias, ref) {
 			return i, nil
 		}
 	}
@@ -254,7 +254,7 @@ func findNode(nodes []model.Node, ref string) (int, error) {
 
 func aliasFree(nodes []model.Node, alias, except string) error {
 	for _, node := range nodes {
-		if node.ID != except && strings.EqualFold(node.Alias, strings.TrimSpace(alias)) {
+		if node.ID != except && sameAlias(node.Alias, strings.TrimSpace(alias)) {
 			return fmt.Errorf("name %q is already used by another device", node.Alias)
 		}
 	}
@@ -296,4 +296,35 @@ func validLabel(what, value string) error {
 		}
 	}
 	return nil
+}
+
+func sameAlias(a, b string) bool { return strings.EqualFold(composeHangul(a), composeHangul(b)) }
+
+// composeHangul joins conjoining jamo into syllables with the arithmetic from
+// the Unicode standard, section 3.12. macOS often passes Korean text in the
+// decomposed form, which looks the same but compares as different.
+func composeHangul(s string) string {
+	const (
+		firstSyllable, lastSyllable        = 0xAC00, 0xD7A3
+		firstLead, firstVowel, beforeTrail = 0x1100, 0x1161, 0x11A7
+		leadCount, vowelCount, trailCount  = 19, 21, 28
+	)
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if n := len(out); n > 0 {
+			last := out[n-1]
+			lead, vowel, trail := last-firstLead, r-firstVowel, r-beforeTrail
+			if lead >= 0 && lead < leadCount && vowel >= 0 && vowel < vowelCount {
+				out[n-1] = firstSyllable + (lead*vowelCount+vowel)*trailCount
+				continue
+			}
+			open := last >= firstSyllable && last <= lastSyllable && (last-firstSyllable)%trailCount == 0
+			if open && trail > 0 && trail < trailCount {
+				out[n-1] = last + trail
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return string(out)
 }

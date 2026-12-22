@@ -106,3 +106,28 @@ func TestLockIsReleasedWhenHolderDies(t *testing.T) {
 	}
 	release()
 }
+
+func TestAcquireAnyLimitsHolders(t *testing.T) {
+	dir := t.TempDir()
+	paths := []string{filepath.Join(dir, "slot-1.lock"), filepath.Join(dir, "slot-2.lock")}
+	first, err := AcquireAny(context.Background(), paths...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := AcquireAny(context.Background(), paths...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second()
+	short, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	if _, err := AcquireAny(short, paths...); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a third holder: %v", err)
+	}
+	first()
+	third, err := AcquireAny(context.Background(), paths...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	third()
+}

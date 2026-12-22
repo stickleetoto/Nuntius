@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +35,8 @@ type Dependencies struct {
 	Path        service.PathService
 	Nodes       service.NodeService
 	Comparisons service.ComparisonService
+	Traces      service.TraceService
+	Checks      service.CheckService
 	// HubNodes is nil when this server has no access to a hub.
 	HubNodes func(context.Context) ([]model.HubNodeStatus, error)
 	Timeout  time.Duration
@@ -191,6 +194,10 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 		if value, err = s.callHubTool(ctx, call.Name, call.Arguments); errors.As(err, new(argumentError)) {
 			return nil, err
 		}
+	case "nuntius_targets", "nuntius_check", "nuntius_traces", "nuntius_saved_trace", "nuntius_trace_diff":
+		if value, err = s.callCheckTool(ctx, call.Name, call.Arguments); errors.As(err, new(argumentError)) {
+			return nil, err
+		}
 	case "nuntius_info":
 		value, err = s.deps.Info.Get(ctx)
 	case "nuntius_dns", "nuntius_routes", "nuntius_ports", "nuntius_connections":
@@ -258,7 +265,11 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 		if timeoutMS < 100 || timeoutMS > 30000 {
 			return nil, errors.New("argument \"probe_timeout_ms\" must be between 100 and 30000")
 		}
-		value, err = s.deps.Path.Ping(ctx, target, count, time.Duration(timeoutMS)*time.Millisecond)
+		path, argErr := s.pathFor(call.Arguments)
+		if argErr != nil {
+			return nil, argErr
+		}
+		value, err = path.Ping(ctx, target, count, time.Duration(timeoutMS)*time.Millisecond)
 	case "nuntius_trace":
 		target, argErr := stringArg(call.Arguments, "target")
 		if argErr != nil {
@@ -278,7 +289,11 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 		if timeoutMS < 100 || timeoutMS > 30000 {
 			return nil, errors.New("argument \"probe_timeout_ms\" must be between 100 and 30000")
 		}
-		value, err = s.deps.Path.Trace(ctx, target, maxHops, time.Duration(timeoutMS)*time.Millisecond)
+		path, argErr := s.pathFor(call.Arguments)
+		if argErr != nil {
+			return nil, argErr
+		}
+		value, err = path.Trace(ctx, target, maxHops, time.Duration(timeoutMS)*time.Millisecond)
 	case "nuntius_path":
 		target, argErr := stringArg(call.Arguments, "target")
 		if argErr != nil {
@@ -305,7 +320,11 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 		if timeoutMS < 100 || timeoutMS > 30000 {
 			return nil, errors.New("argument \"probe_timeout_ms\" must be between 100 and 30000")
 		}
-		value, err = s.deps.Path.Inspect(ctx, target, count, maxHops, time.Duration(timeoutMS)*time.Millisecond)
+		path, argErr := s.pathFor(call.Arguments)
+		if argErr != nil {
+			return nil, argErr
+		}
+		value, err = path.Inspect(ctx, target, count, maxHops, time.Duration(timeoutMS)*time.Millisecond)
 	case "nuntius_watch_once":
 		intervalMS, argErr := optionalIntArg(call.Arguments, "interval_ms", int(service.DefaultWatchInterval/time.Millisecond))
 		if argErr != nil {
@@ -342,7 +361,7 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 func toolDefinitions() []map[string]any {
 	empty := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}
 	nameArg := objectSchema(map[string]any{"name": map[string]any{"type": "string", "description": "Snapshot name"}}, []string{"name"})
-	return append(append(nodeToolDefinitions(), hubToolDefinitions()...), []map[string]any{
+	return append(slices.Concat(nodeToolDefinitions(), hubToolDefinitions(), checkToolDefinitions()), []map[string]any{
 		{"name": "nuntius_env", "description": "Inspect local links, possible tunnels, proxy variable names and firewall status. Wi-Fi identifiers are omitted.", "inputSchema": empty},
 		{"name": "nuntius_history", "description": "Read the newest locally recorded watch batches. This does not start a watch.", "inputSchema": objectSchema(map[string]any{
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": service.MaxHistoryLimit, "default": service.DefaultHistoryLimit},
@@ -366,17 +385,20 @@ func toolDefinitions() []map[string]any {
 			"target":           map[string]any{"type": "string", "description": "Host or IP address"},
 			"count":            map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Echo probes (default 4)"},
 			"probe_timeout_ms": map[string]any{"type": "integer", "minimum": 100, "maximum": 30000, "description": "Timeout for each probe in milliseconds (default 2000)"},
+			"family":           familySchema,
 		}, []string{"target"})},
 		{"name": "nuntius_trace", "description": "Trace the network hop path to a host using the platform traceroute facility.", "inputSchema": objectSchema(map[string]any{
 			"target":           map[string]any{"type": "string", "description": "Host or IP address"},
 			"max_hops":         map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "Maximum hop count (default 20)"},
 			"probe_timeout_ms": map[string]any{"type": "integer", "minimum": 100, "maximum": 30000, "description": "Per-hop timeout in milliseconds (default 2000)"},
+			"family":           familySchema,
 		}, []string{"target"})},
 		{"name": "nuntius_path", "description": "Combine packet-loss/jitter measurement and hop tracing into one path-quality report.", "inputSchema": objectSchema(map[string]any{
 			"target":           map[string]any{"type": "string", "description": "Host or IP address"},
 			"count":            map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Echo probes (default 4)"},
 			"max_hops":         map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "Maximum hop count (default 20)"},
 			"probe_timeout_ms": map[string]any{"type": "integer", "minimum": 100, "maximum": 30000, "description": "Probe timeout in milliseconds (default 2000)"},
+			"family":           familySchema,
 		}, []string{"target"})},
 		{"name": "nuntius_watch_once", "description": "Capture network state twice and return changes observed across a short interval.", "inputSchema": objectSchema(map[string]any{
 			"interval_ms": map[string]any{"type": "integer", "minimum": 500, "maximum": 10000, "description": "Observation interval in milliseconds (default 2000)"},

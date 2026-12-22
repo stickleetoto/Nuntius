@@ -60,3 +60,23 @@ func TestParsePathArgs(t *testing.T) {
 		t.Fatalf("unexpected path args: target=%q opts=%#v", target, got)
 	}
 }
+
+func TestPathFamilyArguments(t *testing.T) {
+	for want, args := range map[string][][]string{
+		"ipv4": {{"-4", "h"}, {"h", "--family", "ipv4"}, {"--family=ipv4", "h"}},
+		"ipv6": {{"h", "-6"}, {"--family", "ipv6", "h", "-6"}},
+		"":     {{"h"}},
+	} {
+		for _, a := range args {
+			target, got, err := parsePathArgs(a, true)
+			if err != nil || target != "h" || string(got.Family) != want {
+				t.Errorf("%v: %q %+v %v", a, target, got, err)
+			}
+		}
+	}
+	for _, a := range [][]string{{"h", "-4", "-6"}, {"h", "--family", "ipx"}, {"h", "--family"}, {"h", "--family="}} {
+		if _, _, err := parsePathArgs(a, true); err == nil {
+			t.Errorf("%v was accepted", a)
+		}
+	}
+}

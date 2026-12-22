@@ -1,0 +1,6 @@
+PING 198.51.100.9 (198.51.100.9) 56(84) bytes of data.
+From 192.0.2.1 icmp_seq=1 Time to live exceeded
+
+--- 198.51.100.9 ping statistics ---
+1 packets transmitted, 0 received, +1 errors, 100% packet loss, time 0ms
+

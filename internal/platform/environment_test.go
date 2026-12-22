@@ -28,3 +28,24 @@ func TestIWDetails(t *testing.T) {
 		t.Fatal(link.WiFi)
 	}
 }
+
+func TestWindowsDetails(t *testing.T) {
+	r := model.EnvironmentReport{Links: []model.Link{{Name: "Wi-Fi", Index: 7}}}
+	if !parseWindowsReport(`{"Adapters":[{"ifIndex":7,"TransmitLinkSpeed":1441000000}],"Dhcp":[{"InterfaceIndex":7,"Mode":"Enabled"}],"Profiles":[{"Name":"Private","State":"False"},{"Name":"Public","State":"NotConfigured"}]}`, &r) {
+		t.Fatal("decode")
+	}
+	if r.Links[0].SpeedMbps != 1441 || r.Links[0].DHCPv4 != "enabled" || r.Firewalls[0].State != "disabled" || r.Firewalls[1].State != "unknown" {
+		t.Fatal(r)
+	}
+	data := "이름 : Wi-Fi\r\n SSID : 학교:5G\r\n AP BSSID : 01:02:03:04:05:06\r\n 신호 : 85%\r\n 채널 : 36\n Name : other\n SSID : wrong"
+	parseWLAN(data, &r, false)
+	w := r.Links[0].WiFi
+	if w.SSID != "" || w.BSSID != "" || w.Signal != "85%" || w.Channel != 36 {
+		t.Fatal(w)
+	}
+	parseWLAN(data, &r, true)
+	w = r.Links[0].WiFi
+	if w.SSID != "학교:5G" || w.BSSID != "01:02:03:04:05:06" {
+		t.Fatal(w)
+	}
+}

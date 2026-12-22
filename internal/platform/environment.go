@@ -24,6 +24,8 @@ func (EnvironmentProbe) InspectEnvironment(ctx context.Context, identifiers bool
 		r.Links = append(r.Links, model.Link{Name: iface.Name, Index: iface.Index, Up: iface.Flags&net.FlagUp != 0, MTU: iface.MTU})
 	}
 	switch runtime.GOOS {
+	case "windows":
+		windowsEnvironment(ctx, &r, identifiers)
 	case "linux":
 		linuxEnvironment(ctx, &r, identifiers)
 	}

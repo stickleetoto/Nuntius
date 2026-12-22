@@ -22,14 +22,20 @@ import (
 	"nuntius/internal/pki"
 )
 
-// fakeHub enrolls a device at a server that answers as a test wants, including
-// answers that a real hub never gives.
-func fakeHub(t *testing.T, lifetime time.Duration, handler http.HandlerFunc) *device {
+func newAuthority(t *testing.T) *pki.Authority {
 	t.Helper()
 	authority, err := pki.NewAuthority(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return authority
+}
+
+// fakeHub enrolls a device at a server that answers as a test wants, including
+// answers that a real hub never gives.
+func fakeHub(t *testing.T, lifetime time.Duration, handler http.HandlerFunc) *device {
+	t.Helper()
+	authority := newAuthority(t)
 	certificate, err := authority.IssueServer([]string{"127.0.0.1"}, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -249,5 +255,127 @@ func TestStatusKeepsTheProblemDuringBackoff(t *testing.T) {
 	}
 	if strings.Contains(d.log.String(), "again") {
 		t.Fatal(d.log)
+	}
+}
+
+func TestFailedRenewalStillReports(t *testing.T) {
+	var renewals, confirmed atomic.Int32
+	d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path == hubapi.PathRenew {
+			renewals.Add(1)
+			answer(w, http.StatusServiceUnavailable, hubapi.ErrorResponse{Protocol: hubapi.Protocol, Code: hubapi.CodeUnavailable, Message: "busy"})
+			return
+		}
+		confirmed.Add(confirm(w, body))
+	})
+	d.agent.Now = func() time.Time { return time.Now().Add(20 * time.Hour) }
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
+		t.Fatal(err)
+	}
+	if renewals.Load() != 1 || confirmed.Load() != 1 || !strings.Contains(d.log.String(), "renewal") {
+		t.Fatal(renewals.Load(), confirmed.Load(), d.log)
+	}
+}
+
+func TestAgentTalksOnlyToItsHub(t *testing.T) {
+	var requests atomic.Int32
+	d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Location", "/elsewhere")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		confirm(w, body)
+	})
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err == nil || !strings.Contains(err.Error(), "307") {
+		t.Fatal(err)
+	}
+	if n := requests.Load(); n != 1 {
+		t.Fatal("redirect followed")
+	}
+	// The standard library never uses a proxy for loopback addresses, so only
+	// the setting can be checked.
+	if d.agent.client.Transport.(*http.Transport).Proxy != nil {
+		t.Fatal("proxy settings are used")
+	}
+}
+
+func TestHubTextIsSanitized(t *testing.T) {
+	const hostile = "\x1b[2Jred\nline"
+	for _, c := range []struct {
+		status int
+		body   any
+	}{
+		{http.StatusServiceUnavailable, hubapi.ErrorResponse{Protocol: hubapi.Protocol, Code: "x" + hostile, Message: hostile + strings.Repeat("y", 1000)}},
+		{http.StatusOK, hubapi.ReportResponse{Protocol: hubapi.Protocol, Results: []hubapi.ReportResult{{Status: hubapi.Rejected, Reason: hostile + strings.Repeat("y", 1000)}}}},
+		{http.StatusOK, hubapi.ReportResponse{Protocol: hubapi.Protocol, Results: []hubapi.ReportResult{{Status: hostile}}}},
+	} {
+		d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, _ *http.Request) { answer(w, c.status, c.body) })
+		_ = d.agent.Once(ctx, hubapi.DefaultInterval)
+		status, err := d.agent.Store.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := status.LastError + status.LastRejection
+		if !strings.Contains(text, "red") || strings.ContainsAny(text, "\x1b\n") || len(text) > 600 || strings.Contains(d.log.String(), "\x1b") {
+			t.Errorf("%q", text)
+		}
+	}
+}
+
+// Nothing is stored unless the certificate fits this device, key and hub.
+func TestEnrollmentChecksTheAnswer(t *testing.T) {
+	hub, foreign := newAuthority(t), newAuthority(t)
+	id := service.NewID(service.NodeIDPrefix)
+	otherKey, _ := pki.NewKey()
+	otherRequest, _ := pki.NewRequest(otherKey)
+	for name, c := range map[string]struct {
+		signer, sent *pki.Authority
+		node         string
+		request      []byte
+		want         string
+	}{
+		"valid":           {hub, hub, id, nil, ""},
+		"other signer":    {foreign, hub, id, nil, "verification"},
+		"other authority": {foreign, foreign, id, nil, "different authority"},
+		"other device":    {hub, hub, service.NewID(service.NodeIDPrefix), nil, "another device"},
+		"other key":       {hub, hub, id, otherRequest, "another key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request hubapi.EnrollRequest
+				json.NewDecoder(r.Body).Decode(&request)
+				if c.request != nil {
+					request.Request = c.request
+				}
+				parsed, _ := x509.ParseCertificateRequest(request.Request)
+				certificate, _ := c.signer.IssueNode(parsed, c.node, time.Now(), time.Hour)
+				device, _ := pki.EncodePEM(nil, certificate)
+				authority, _ := pki.EncodePEM(nil, c.sent.Certificate)
+				answer(w, http.StatusOK, hubapi.EnrollResponse{Protocol: hubapi.Protocol, Certificate: string(device), Authority: string(authority), ReportPort: 1})
+			}))
+			certificate, err := hub.IssueServer([]string{"127.0.0.1"}, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}}
+			server.StartTLS()
+			defer server.Close()
+			s := NewStore(t.TempDir())
+			code := hubapi.FormatCode(strings.Repeat("a", 27), pki.Fingerprint(hub.Certificate))
+			_, err = s.Enroll(ctx, id, EnrollOptions{Hub: server.Listener.Addr().String(), Code: code})
+			_, stored := s.Credentials()
+			if c.want == "" {
+				if err != nil || stored != nil {
+					t.Fatal(err, stored)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) || !errors.Is(stored, ErrNotEnrolled) {
+				t.Fatal(err, stored)
+			}
+		})
 	}
 }

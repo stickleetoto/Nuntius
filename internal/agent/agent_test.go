@@ -565,6 +565,32 @@ func TestEnrollmentTrustsOnlyTheNamedHub(t *testing.T) {
 	}
 }
 
+// Observations were collected for one hub only.
+func TestChangingTheHubClearsTheQueue(t *testing.T) {
+	first, second := startHub(t, 90), startHub(t, 90)
+	d := first.device("pi")
+	d.link.cut.Store(true)
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err == nil {
+		t.Fatal("the connection was not cut")
+	}
+	queued := func() int { n, _ := d.agent.Store.Queued(); return n }
+	first.enrollDevice(d, hub.CodeOptions{Node: "pi"}, true)
+	if queued() != 1 {
+		t.Fatal("queue was cleared for the same hub")
+	}
+	d.link = newLink(t, second.report)
+	second.enrollDevice(d, hub.CodeOptions{Alias: "pi"}, true)
+	if queued() != 0 {
+		t.Fatal("observations for the first hub are still queued")
+	}
+	if err := d.agent.Once(ctx, hubapi.DefaultInterval); err != nil {
+		t.Fatal(err)
+	}
+	if first.count(d) != 0 || second.count(d) != 1 {
+		t.Fatal(first.count(d), second.count(d))
+	}
+}
+
 func TestSecondAgentIsRefused(t *testing.T) {
 	h := startHub(t, 90)
 	d := h.device("pi")

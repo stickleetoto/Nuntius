@@ -148,6 +148,12 @@ func (s *Store) replaceCredentials(ctx context.Context, old, next Credentials) (
 	return true, s.write("credentials.json", next)
 }
 
+// removeStale deletes temporary files that a killed agent left.
+func (s *Store) removeStale() {
+	atomicfile.RemoveStale(s.dir)
+	atomicfile.RemoveStale(s.queue().Path)
+}
+
 func (s *Store) queue() records.Dir { return records.Dir{Path: s.path("queue"), Max: maxQueued} }
 
 // enqueue stores an observation before any attempt to send it. The oldest

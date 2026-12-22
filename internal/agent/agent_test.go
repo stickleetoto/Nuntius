@@ -511,6 +511,31 @@ func TestDamagedQueueEntryDoesNotBlock(t *testing.T) {
 	}
 }
 
+func TestStartRemovesLeftovers(t *testing.T) {
+	d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		confirm(w, body)
+	})
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	leftovers := []string{d.agent.Store.path(".nuntius-0123456789abcdef-1.tmp"), d.agent.Store.path("queue/.nuntius-0123456789abcdef-2.tmp")}
+	for _, path := range leftovers {
+		if err := errors.Join(os.WriteFile(path, nil, 0o600), os.Chtimes(path, old, old)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range leftovers {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Error(path, "is still there", err)
+		}
+	}
+}
+
 func TestDelay(t *testing.T) {
 	a := &Agent{retry: minRetry}
 	for failures, limit := range map[int]time.Duration{1: minRetry, 3: 4 * minRetry, 500: maxRetry} {

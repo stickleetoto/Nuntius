@@ -216,6 +216,17 @@ func (s *Store) reports(nodeID string) (records.Dir, error) {
 	return records.Dir{Path: filepath.Join(s.dir, "reports", nodeID), Max: MaxReportsPerNode}, nil
 }
 
+// RemoveStale deletes temporary files that a killed hub or command left.
+func (s *Store) RemoveStale() {
+	atomicfile.RemoveStale(s.dir)
+	nodes, _ := os.ReadDir(s.path("reports"))
+	for _, node := range nodes {
+		if node.IsDir() {
+			atomicfile.RemoveStale(filepath.Join(s.path("reports"), node.Name()))
+		}
+	}
+}
+
 func (s *Store) lock(ctx context.Context) (func(), error) {
 	return filelock.Acquire(ctx, s.path("hub.lock"))
 }

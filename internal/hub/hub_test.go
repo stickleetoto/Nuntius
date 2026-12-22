@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -821,6 +822,35 @@ func TestDamagedStateStopsTheStart(t *testing.T) {
 	}
 	if _, err := New(ctx, Options{Store: store, Listen: "127.0.0.1:0"}); err == nil || !strings.Contains(err.Error(), "state.json") {
 		t.Fatal(err)
+	}
+}
+
+func TestStartRemovesLeftovers(t *testing.T) {
+	root := t.TempDir()
+	store := hubstore.New(root)
+	if _, err := (Admin{Store: store}).Init(ctx, nil, DefaultCertDays); err != nil {
+		t.Fatal(err)
+	}
+	reports := filepath.Join(root, "hub", "reports", service.NewID("node"))
+	if err := os.MkdirAll(reports, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	leftovers := []string{filepath.Join(root, "hub", ".nuntius-0123456789abcdef-1.tmp"), filepath.Join(reports, ".nuntius-0123456789abcdef-2.tmp")}
+	for _, path := range leftovers {
+		if err := errors.Join(os.WriteFile(path, nil, 0o600), os.Chtimes(path, old, old)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server, err := New(ctx, Options{Store: store, Listen: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.report.Close()
+	for _, path := range leftovers {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Error(path, "is still there", err)
+		}
 	}
 }
 

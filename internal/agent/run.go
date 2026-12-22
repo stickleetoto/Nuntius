@@ -80,6 +80,7 @@ func (a *Agent) prepare(ctx context.Context, interval time.Duration) (func(), er
 	if err != nil {
 		return nil, err
 	}
+	a.Store.removeStale()
 	if a.report, err = a.Store.report(); err != nil {
 		// Status is only informative and is rebuilt here.
 		a.report = Report{}

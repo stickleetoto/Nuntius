@@ -132,6 +132,7 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		}
 		s.enroll = newLimitListener(enroll, maxEnrollConnections)
 	}
+	o.Store.RemoveStale()
 	return s, nil
 }
 

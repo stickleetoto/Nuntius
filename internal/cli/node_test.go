@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -396,6 +397,54 @@ func TestImportWarnsAboutFutureObservation(t *testing.T) {
 		if got := strings.Contains(reader.err.String(), "node forget"); got != warn {
 			t.Errorf("%s: %q", ahead, reader.err)
 		}
+	}
+}
+
+// Whatever the CLI exports, another installation can import.
+func TestLargeExportsAreImportable(t *testing.T) {
+	for _, interfaces := range []int{255, 256, 257, 400} {
+		state := hostState("linux", "arm64", 1500, time.Now())
+		for i := len(state.Interfaces); i < interfaces; i++ {
+			iface := model.NetworkInterface{Name: fmt.Sprintf("veth%d<&>\u202e", i), MTU: 1500}
+			for a := range 300 {
+				iface.Addresses = append(iface.Addresses, model.IPAddress{CIDR: fmt.Sprintf("2001:db8:%x::%x/64", i, a)})
+			}
+			state.Interfaces = append(state.Interfaces, iface)
+		}
+		d := newDevice(t, state)
+		d.run(t, "node", "add", "server")
+		dir := t.TempDir()
+		basic, detail := filepath.Join(dir, "basic.json"), filepath.Join(dir, "detail.json")
+		out := d.run(t, "node", "export", "--out", basic)
+		if strings.Contains(out, "Not collected: links (truncated)") != (interfaces > 256) {
+			t.Error(interfaces, out)
+		}
+		d.run(t, "node", "export", "--out", detail, "--detail", "--yes")
+		for _, path := range []string{basic, detail} {
+			if info, err := os.Stat(path); err != nil || info.Size() > service.MaxObservationBytes {
+				t.Fatal(info, err)
+			}
+		}
+		newDevice(t, model.NetworkState{}).run(t, "node", "import", basic, detail)
+	}
+}
+
+func TestInvalidExportWritesNothing(t *testing.T) {
+	d := newDevice(t, hostState("not a platform", "arm64", 1500, time.Now()))
+	d.run(t, "node", "add", "pi")
+	path := filepath.Join(t.TempDir(), "out.json")
+	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.fail(t, "node", "export", "--force", "--out", path); !strings.Contains(err.Error(), "/source/os") {
+		t.Fatal(err)
+	}
+	d.fail(t, "node", "export")
+	if data, _ := os.ReadFile(path); string(data) != "keep" {
+		t.Fatalf("%s", data)
+	}
+	if _, err := os.Stat(filepath.Join(d.root, "exports")); err == nil {
+		t.Fatal("created an export directory for a refused export")
 	}
 }
 

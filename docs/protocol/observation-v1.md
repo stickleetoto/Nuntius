@@ -1,0 +1,56 @@
+# Observation file, version 1
+
+An observation is one summary of one device's network state. `nuntius node export` writes it and `nuntius node import` reads it. The format is JSON in UTF-8, at most 256 KiB.
+
+## Example
+
+```json
+{
+  "format": "nuntius.observation",
+  "schema_version": 1,
+  "observation_id": "obs-855bf6b303380bf14ce28caaa144c3ea",
+  "node_id": "node-52c18ec438e6949ab8d3065fc2ced496",
+  "observed_at": "2026-12-22T03:43:19Z",
+  "tool_version": "0.6.0",
+  "source": { "os": "linux", "arch": "arm64" },
+  "detail": "basic",
+  "links": [
+    { "ref": "loopback-1", "kind": "loopback", "up": true, "mtu": 65536 },
+    { "ref": "ethernet-1", "kind": "ethernet", "up": true, "mtu": 1500 }
+  ],
+  "routes": {
+    "ipv4": { "default": "present", "link": "ethernet-1" },
+    "ipv6": { "default": "unknown" }
+  },
+  "dns": { "status": "configured", "server_count": 2 },
+  "missing": [{ "field": "routes.ipv6", "reason": "collector_failed" }]
+}
+```
+
+## Fields
+
+All fields above are required except `routes.*.link`.
+
+| Field | Values |
+| --- | --- |
+| `observation_id`, `node_id` | `obs-` or `node-` and 32 lowercase hexadecimal digits. Random, unrelated to hardware |
+| `observed_at` | RFC 3339 time from the device's own clock |
+| `detail` | `basic` or `extended` |
+| `links[].kind` | `ethernet`, `wifi`, `tunnel`, `loopback`, `virtual`, `other` |
+| `links[].ref` | Kind and a counter. Real interface names are not used because they can contain a MAC address or a personal label |
+| `links[].mtu` | 0 means the platform reported no limit |
+| `routes.*.default` | `present`, `absent`, or `unknown` when the query failed |
+| `dns.status` | `configured`, `none`, or `unknown`. Windows placeholder resolvers (`fec0::/10`) are not counted |
+| `missing[].reason` | `collector_failed`, `unresolved`, `not_reported`. Error text is never included |
+
+`extended` appears only with `"detail": "extended"`. It may hold `hostname`, `links` (`ref`, `name`, `addresses`), `default_gateways` and `dns_servers`. Neither level contains MAC addresses, Wi-Fi names, ports, connections or processes.
+
+## Reader rules
+
+- Another `format` or `schema_version` is refused before any other check.
+- Every missing or invalid field is reported with a JSON pointer such as `/links/0/mtu`.
+- Unknown fields are ignored and are not stored.
+- Text with control or formatting characters is refused, so a file cannot rewrite the reader's terminal.
+- The same `observation_id` with the same contents counts once. With other contents it is refused.
+
+Adding optional fields keeps version 1. Changing or removing a field needs a new version.

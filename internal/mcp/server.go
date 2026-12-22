@@ -13,6 +13,7 @@ import (
 
 	"nuntius/internal/core/model"
 	"nuntius/internal/core/service"
+	"nuntius/internal/mcp/jsonrpc"
 	"nuntius/pkg/version"
 )
 
@@ -64,16 +65,10 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		if line == "" {
 			continue
 		}
-		var req request
-		if err := json.Unmarshal([]byte(line), &req); err != nil {
-			if err := enc.Encode(errorResponse(nil, -32700, "parse error")); err != nil {
-				return err
-			}
-			continue
-		}
-		if req.JSONRPC != "2.0" || req.Method == "" {
-			if req.ID != nil {
-				if err := enc.Encode(errorResponse(req.ID, -32600, "invalid request")); err != nil {
+		req, problem := jsonrpc.Parse([]byte(line))
+		if problem != nil {
+			if problem.Code == jsonrpc.CodeParse || req.ID != nil {
+				if err := enc.Encode(jsonrpc.Failure(req.ID, *problem)); err != nil {
 					return err
 				}
 			}
@@ -94,26 +89,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	return nil
 }
 
-type request struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      any             `json:"id,omitempty"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
-
-type response struct {
-	JSONRPC string         `json:"jsonrpc"`
-	ID      any            `json:"id,omitempty"`
-	Result  any            `json:"result,omitempty"`
-	Error   *responseError `json:"error,omitempty"`
-}
-
-type responseError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-func (s *Server) handle(ctx context.Context, req request) response {
+func (s *Server) handle(ctx context.Context, req jsonrpc.Request) jsonrpc.Response {
 	switch req.Method {
 	case "initialize":
 		negotiated := protocolVersion
@@ -439,10 +415,8 @@ func optionalStringSliceArg(args map[string]any, name string) ([]string, error) 
 	return out, nil
 }
 
-func success(id any, result any) response {
-	return response{JSONRPC: "2.0", ID: id, Result: result}
-}
+func success(id json.RawMessage, result any) jsonrpc.Response { return jsonrpc.Success(id, result) }
 
-func errorResponse(id any, code int, message string) response {
-	return response{JSONRPC: "2.0", ID: id, Error: &responseError{Code: code, Message: message}}
+func errorResponse(id json.RawMessage, code int, message string) jsonrpc.Response {
+	return jsonrpc.Failure(id, jsonrpc.Error{Code: code, Message: message})
 }

@@ -92,7 +92,8 @@ func SystemdUnit(d Definition) (string, error) {
 }
 
 var (
-	unitExecutable = regexp.MustCompile(`(?m)^ExecStart="([^"]+)" (?:agent run|hub serve)$`)
+	// Somebody may have added options or left out the quotes.
+	unitExecutable = regexp.MustCompile(`(?m)^ExecStart="?([^"\n]+?)"? (?:agent run|hub serve)(?:[ \t].*)?$`)
 	unitHome       = regexp.MustCompile(`(?m)^Environment="NUNTIUS_HOME=([^"]+)"$`)
 )
 

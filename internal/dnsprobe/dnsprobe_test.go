@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -119,8 +120,7 @@ func TestSourcePortsAreNotSequential(t *testing.T) {
 	steps := map[int]int{}
 	last := 0
 	for range 12 {
-		dialer := net.Dialer{Control: randomPort}
-		conn, err := dialer.Dial("udp", "127.0.0.1:53")
+		conn, err := dial(func() (net.Conn, error) { return (&net.Dialer{Control: randomPort}).Dial("udp", "127.0.0.1:53") })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,6 +131,25 @@ func TestSourcePortsAreNotSequential(t *testing.T) {
 	}
 	if len(steps) < 6 {
 		t.Fatalf("source ports follow a pattern: %v", steps)
+	}
+}
+
+func TestDialRepeatsOnlyWithoutPort(t *testing.T) {
+	noPort := &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", errNoPort)}
+	refused := errors.New("refused")
+	for _, tt := range []struct {
+		errs  []error
+		calls int
+		want  error
+	}{
+		{[]error{nil}, 1, nil}, {[]error{noPort, noPort, nil}, 3, nil}, {[]error{refused}, 1, refused},
+		{[]error{noPort, noPort, noPort, noPort, noPort}, 5, errNoPort},
+	} {
+		calls := 0
+		_, err := dial(func() (net.Conn, error) { calls++; return nil, tt.errs[calls-1] })
+		if calls != tt.calls || !errors.Is(err, tt.want) {
+			t.Errorf("%d calls, %v", calls, err)
+		}
 	}
 }
 

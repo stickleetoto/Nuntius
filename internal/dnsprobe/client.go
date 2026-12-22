@@ -84,9 +84,22 @@ func outcome(reply answer, err error) model.DNSOutcome {
 	return model.DNSOtherCode
 }
 
+// dial tries again when the system had no random source port to give. That says
+// nothing about the resolver.
+func dial(connect func() (net.Conn, error)) (conn net.Conn, err error) {
+	for range 5 {
+		if conn, err = connect(); !errors.Is(err, errNoPort) {
+			break
+		}
+	}
+	return conn, err
+}
+
 func exchange(ctx context.Context, network string, server netip.AddrPort, name string, code uint16) (answer, error) {
-	dialer := net.Dialer{Control: randomPort}
-	conn, err := dialer.DialContext(ctx, network, server.String())
+	conn, err := dial(func() (net.Conn, error) {
+		dialer := net.Dialer{Control: randomPort}
+		return dialer.DialContext(ctx, network, server.String())
+	})
 	if err != nil {
 		return answer{}, err
 	}

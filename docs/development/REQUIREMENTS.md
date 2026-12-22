@@ -60,7 +60,7 @@ Specification: [v0.8.md](../roadmap/v0.8.md). Depends on v0.7.
 | 0.8-06 | DNS 비교 | PASS | 2dc4faf 58e64a4 6cbab3e 7e41894 | `TestErrorWithoutQuestionIsNotATimeout`, `TestTruncatedAnswerWithoutTCPIsNotUnreachable`, `TestDNSAsksAtMostEightResolvers` |  |
 | 0.8-07 | 통계 요약 | PASS | ecbf5b3 1840cd8 | `TestUnknownLossIsNotZero` | the review compared 600 random series with a separate Python calculation |
 | 0.8-08 | 시점 정렬 | PASS | 013574f b2f64fb 70a5203 d09faeb 8aea405 509258e 5913d29 28d7cb2 75d2c4b 577e2c8 049fddd 09d8f13 0f3a530 | `TestSeriesWithGapsAreNotCompared`, `TestHubComparesTwoDevices`, `TestCompareDevicesWithDifferentClocks` |  |
-| 0.8-09 | 실행 예산 | PASS | 58cef1a dc75bb5 7af8631 f749111 90c3a52 0dc1ca5 eb55f11 e1500bd dcd082f 4434866 | `TestMeasurementsAlwaysHaveATimeLimit`, `TestProgramWaitsForASlot`, `TestCancelStopsMeasurement`, `TestCrashLeavesNoProcess`, `TestSlowChecksDoNotHoldUpReports` |  |
+| 0.8-09 | 실행 예산 | PASS | 58cef1a dc75bb5 7af8631 f749111 90c3a52 0dc1ca5 eb55f11 e1500bd dcd082f 4434866 5951c81 | `TestMeasurementsAlwaysHaveATimeLimit`, `TestProgramWaitsForASlot`, `TestCancelStopsMeasurement`, `TestCrashLeavesNoProcess`, `TestSlowChecksDoNotHoldUpReports` |  |
 | 0.8-10 | 측정 방식 평가 | PASS | 4e9b38f 3942f2e 13015ac bbb3952 ebdad38 bc051fc e2ce351 53d8d02 bc3f427 ad98520 85df1b6 12f80e9 |  | ADR 0003 measured on Windows, Linux and macOS. The macOS numbers come from GitHub runners and loopback only |
 
 ## v0.9

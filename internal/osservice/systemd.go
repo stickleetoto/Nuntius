@@ -1,0 +1,219 @@
+package osservice
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"nuntius/internal/storage/atomicfile"
+)
+
+const (
+	linuxHome = "/var/lib/nuntius"
+	// LinuxAccount runs system services. Packages create it.
+	LinuxAccount = "nuntius"
+)
+
+// userHardening works without user namespaces, which some distributions
+// forbid to unprivileged service managers.
+const userHardening = `NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+`
+
+const systemHardening = `CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+`
+
+// SystemdUnit renders the unit file of a service.
+func SystemdUnit(d Definition) (string, error) {
+	if err := d.check(); err != nil {
+		return "", err
+	}
+	for _, path := range []string{d.Executable, d.Home} {
+		if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, `\$'`) {
+			return "", fmt.Errorf("a systemd unit cannot use the path %q", path)
+		}
+	}
+	if d.System {
+		if d.Home != linuxHome {
+			return "", fmt.Errorf("the system service keeps its state in %s", linuxHome)
+		}
+		for _, private := range []string{"/home/", "/root/", "/run/user/", "/tmp/", "/var/tmp/"} {
+			if strings.HasPrefix(d.Executable, private) {
+				return "", fmt.Errorf("a system service cannot run a program below %s: copy it to /usr/local/bin first", private)
+			}
+		}
+	}
+	escape := func(s string) string { return strings.ReplaceAll(s, "%", "%%") }
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "[Unit]\nDescription=%s\nDocumentation=https://github.com/stickleetoto/Nuntius\n", d.description())
+	if d.System {
+		b.WriteString("Wants=network-online.target\nAfter=network-online.target\n")
+	}
+	b.WriteString("StartLimitIntervalSec=0\n\n[Service]\nType=exec\n")
+	fmt.Fprintf(&b, "ExecStart=\"%s\" %s\n", escape(d.Executable), strings.Join(d.arguments(), " "))
+	fmt.Fprintf(&b, "Environment=\"NUNTIUS_HOME=%s\"\n", escape(d.Home))
+	if d.System {
+		fmt.Fprintf(&b, "EnvironmentFile=-/etc/nuntius/nuntius.env\nUser=%s\nGroup=%s\nStateDirectory=nuntius\nStateDirectoryMode=0700\n", LinuxAccount, LinuxAccount)
+	}
+	fmt.Fprintf(&b, "Restart=on-failure\nRestartSec=30\nRestartPreventExitStatus=%d\nTimeoutStopSec=30\nUMask=0077\n%s", ExitRefused, userHardening)
+	target := "default.target"
+	if d.System {
+		b.WriteString(systemHardening)
+		target = "multi-user.target"
+	}
+	fmt.Fprintf(&b, "\n[Install]\nWantedBy=%s\n", target)
+	return b.String(), nil
+}
+
+var (
+	unitExecutable = regexp.MustCompile(`(?m)^ExecStart="([^"]+)" (?:agent run|hub serve)$`)
+	unitHome       = regexp.MustCompile(`(?m)^Environment="NUNTIUS_HOME=([^"]+)"$`)
+)
+
+func parseUnit(text string) (executable, home string) {
+	unescape := func(s string) string { return strings.ReplaceAll(s, "%%", "%") }
+	return unescape(firstMatch(unitExecutable, text)), unescape(firstMatch(unitHome, text))
+}
+
+type systemd struct {
+	system bool
+	dir    string
+	run    runner
+	// lookup finds the account of system services.
+	lookup func(name string) error
+}
+
+func newSystemd(system bool) (Manager, error) {
+	dir := "/etc/systemd/system"
+	if !system {
+		config, err := os.UserConfigDir()
+		if err != nil {
+			return nil, err
+		}
+		dir = filepath.Join(config, "systemd", "user")
+	}
+	return &systemd{system: system, dir: dir, run: runCommand, lookup: func(name string) error {
+		_, err := user.Lookup(name)
+		return err
+	}}, nil
+}
+
+func unitName(role string) string { return "nuntius-" + role + ".service" }
+
+func (s *systemd) path(role string) string { return filepath.Join(s.dir, unitName(role)) }
+
+func (s *systemd) systemctl(ctx context.Context, args ...string) (string, error) {
+	if !s.system {
+		args = append([]string{"--user"}, args...)
+	}
+	return s.run(ctx, "systemctl", args...)
+}
+
+func (s *systemd) Install(ctx context.Context, d Definition) error {
+	d.System = s.system
+	unit, err := SystemdUnit(d)
+	if err != nil {
+		return err
+	}
+	if s.system {
+		if err := s.lookup(LinuxAccount); err != nil {
+			return fmt.Errorf("the system service needs its own account: sudo useradd --system --user-group --home-dir %s --shell /usr/sbin/nologin %s", linuxHome, LinuxAccount)
+		}
+	}
+	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+		return err
+	}
+	if err := atomicfile.Write(s.path(d.Role), []byte(unit), 0o644); err != nil {
+		return err
+	}
+	_, err = s.systemctl(ctx, "daemon-reload")
+	return err
+}
+
+func (s *systemd) Uninstall(ctx context.Context, role string) error {
+	if _, err := os.Lstat(s.path(role)); errors.Is(err, os.ErrNotExist) {
+		return notRegistered(role)
+	}
+	if err := s.Stop(ctx, role); err != nil {
+		return err
+	}
+	if err := os.Remove(s.path(role)); err != nil {
+		return err
+	}
+	_, err := s.systemctl(ctx, "daemon-reload")
+	return err
+}
+
+func (s *systemd) Start(ctx context.Context, role string) error {
+	if status, err := s.Status(ctx, role); err != nil {
+		return err
+	} else if !status.Registered {
+		return notRegistered(role)
+	}
+	_, err := s.systemctl(ctx, "enable", "--now", unitName(role))
+	return err
+}
+
+func (s *systemd) Stop(ctx context.Context, role string) error {
+	if status, err := s.Status(ctx, role); err != nil {
+		return err
+	} else if !status.Registered {
+		return notRegistered(role)
+	}
+	_, err := s.systemctl(ctx, "disable", "--now", unitName(role))
+	return err
+}
+
+func (s *systemd) Status(ctx context.Context, role string) (Status, error) {
+	status := Status{Role: role, System: s.system}
+	output, err := s.systemctl(ctx, "show", unitName(role), "--property=LoadState,ActiveState,MainPID,ExecMainStatus,FragmentPath")
+	if err != nil {
+		return status, err
+	}
+	values := map[string]string{}
+	for _, line := range strings.Split(output, "\n") {
+		name, value, _ := strings.Cut(line, "=")
+		values[name] = value
+	}
+	status.Registered = values["LoadState"] == "loaded"
+	status.Running = values["ActiveState"] == "active"
+	if status.Running {
+		status.PID, _ = strconv.Atoi(values["MainPID"])
+	} else {
+		status.ExitCode, _ = strconv.Atoi(values["ExecMainStatus"])
+	}
+	if path := values["FragmentPath"]; path != "" {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return status, err
+		}
+		status.Executable, status.Home = parseUnit(string(text))
+	}
+	return status, nil
+}

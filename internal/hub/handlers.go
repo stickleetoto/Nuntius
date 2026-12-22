@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"regexp"
@@ -157,7 +158,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 			response.MeasurementResults = append(response.MeasurementResults, hubapi.ReportResult{Status: hubapi.Rejected, Reason: err.Error()})
 			continue
 		}
-		stored, err := s.store.SaveMeasurement(r.Context(), model.HubMeasurement{ReceivedAt: received, Clock: clock, Measurement: measurement})
+		stored, err := s.store.SaveMeasurement(r.Context(), model.HubMeasurement{ReceivedAt: received, Clock: clockFor(clock, measurement.MeasuredAt.Sub(received)), Measurement: measurement})
 		result, err := saveResult(stored, err)
 		if err != nil {
 			s.unavailable(w, err)
@@ -178,21 +179,33 @@ func saveResult(stored bool, err error) (hubapi.ReportResult, error) {
 	return hubapi.ReportResult{Status: hubapi.Duplicate}, err
 }
 
-// maxTransit is longer than a device waits for an answer.
-const maxTransit = 40 * time.Second
+// maxClockError drops an estimate that is too vague to be useful.
+const maxClockError = 10 * time.Second
 
-// plausibleClock drops an estimate that does not fit this request, for example
-// because the device clock was set since it was made. The apparent offset is
-// the true one minus the time the request needed.
+// plausibleClock widens an estimate by what this request shows, and drops it
+// when the clock of the device was set since. The estimate comes from an
+// earlier exchange, and the clock drifts. The apparent offset is the true one
+// minus the time the request needed.
 func plausibleClock(claimed *model.ClockEstimate, apparent time.Duration) *model.ClockEstimate {
-	if claimed == nil || claimed.ErrorMS < 0 || claimed.ErrorMS > float64(maxTransit/time.Millisecond) {
+	if claimed == nil || claimed.ErrorMS < 0 {
 		return nil
 	}
 	seen := float64(apparent) / float64(time.Millisecond)
-	if claimed.OffsetMS+claimed.ErrorMS < seen || claimed.OffsetMS-claimed.ErrorMS > seen+float64(maxTransit/time.Millisecond) {
+	widened := model.ClockEstimate{OffsetMS: claimed.OffsetMS, ErrorMS: claimed.ErrorMS + math.Abs(claimed.OffsetMS-seen)}
+	if widened.ErrorMS > float64(maxClockError/time.Millisecond) {
 		return nil
 	}
-	return claimed
+	return &widened
+}
+
+// clockFor drops the estimate for a result that would have been measured after
+// it arrived: the clock of the device was corrected in between. ahead is the
+// time of the measurement minus the arrival.
+func clockFor(clock *model.ClockEstimate, ahead time.Duration) *model.ClockEstimate {
+	if clock != nil && float64(ahead)/float64(time.Millisecond) > clock.OffsetMS+clock.ErrorMS {
+		return nil
+	}
+	return clock
 }
 
 func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -108,14 +109,40 @@ func TestPlausibleClock(t *testing.T) {
 	}{
 		{"none", nil, 0, false},
 		{"exact", &model.ClockEstimate{OffsetMS: 5 * second, ErrorMS: 100}, 5 * time.Second, true},
-		{"slow request", &model.ClockEstimate{OffsetMS: 5 * second, ErrorMS: 100}, -10 * time.Second, true},
+		{"slow request", &model.ClockEstimate{OffsetMS: 5 * second, ErrorMS: 100}, time.Second, true},
+		{"drift of 20 ppm over a day", &model.ClockEstimate{ErrorMS: 2}, 1700 * time.Millisecond, true},
+		{"clock was set back by 30 s", &model.ClockEstimate{OffsetMS: 30 * second, ErrorMS: 2}, -5 * time.Millisecond, false},
 		{"clock was set back", &model.ClockEstimate{OffsetMS: 5 * second, ErrorMS: 100}, -time.Hour, false},
 		{"clock was set forward", &model.ClockEstimate{OffsetMS: 5 * second, ErrorMS: 100}, time.Hour, false},
 		{"negative error", &model.ClockEstimate{ErrorMS: -1}, 0, false},
 		{"useless error", &model.ClockEstimate{ErrorMS: 60 * second}, 0, false},
 	} {
-		if got := plausibleClock(tt.claimed, tt.apparent); (got != nil) != tt.ok {
+		got := plausibleClock(tt.claimed, tt.apparent)
+		if (got != nil) != tt.ok {
 			t.Errorf("%s: %+v", tt.name, got)
 		}
+		// The error always covers what this request shows.
+		if got != nil && math.Abs(got.OffsetMS-float64(tt.apparent.Milliseconds())) > got.ErrorMS {
+			t.Errorf("%s: %+v does not cover %s", tt.name, got, tt.apparent)
+		}
+	}
+}
+
+// A device measured while its clock was an hour fast, then the clock was
+// corrected. After the first batch the new offset no longer fits those results:
+// they would have been measured after they arrived.
+func TestResultFromTheFutureGetsNoClock(t *testing.T) {
+	h := startHub(t, Limits{})
+	id := service.NewID(service.NodeIDPrefix)
+	d, _, _ := h.enroll(h.code(CodeOptions{Alias: "pi"}), id)
+	if _, status := h.measure(d, time.Now(), &model.ClockEstimate{ErrorMS: 50}, measurement(t, id, time.Now().Add(50*time.Minute), 5)); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	stored, err := h.store.Measurements(ctx, id, 0)
+	if err != nil || len(stored) != 1 {
+		t.Fatal(err, len(stored))
+	}
+	if stored[0].Clock != nil {
+		t.Errorf("placed %s after its arrival", stored[0].Measurement.MeasuredAt.Sub(stored[0].ReceivedAt).Round(time.Minute))
 	}
 }

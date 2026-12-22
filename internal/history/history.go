@@ -94,6 +94,27 @@ func (s *Store) Nodes() ([]string, error) {
 	return out, nil
 }
 
+// Size returns the bytes a device has stored of one kind. It grows with each
+// new entry.
+func (s *Store) Size(nodeID string, kind Kind) (total int64, err error) {
+	log, err := s.log(nodeID, kind)
+	if err != nil {
+		return 0, err
+	}
+	days, err := log.Days()
+	if err != nil {
+		return 0, err
+	}
+	for _, day := range days {
+		size, err := log.Size(day)
+		if err != nil {
+			return 0, err
+		}
+		total += size
+	}
+	return total, nil
+}
+
 // Append stores entries of one device. See daylog.Dir.Append for the guarantees.
 // It refuses entries that retention would remove at once: they would also
 // replace a complete summary with an incomplete one.

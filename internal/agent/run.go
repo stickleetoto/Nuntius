@@ -118,6 +118,9 @@ func (a *Agent) Once(ctx context.Context, interval time.Duration) error {
 	}
 	defer release()
 	captured := a.capture(ctx)
+	for _, name := range a.Checks {
+		captured = errors.Join(captured, a.measure(ctx, name))
+	}
 	for {
 		more, sent := a.deliver(ctx)
 		a.finish(errors.Join(captured, sent))
@@ -145,12 +148,14 @@ func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
 	var nextCapture, nextSend time.Time
 	// Each error stays in the status until the next attempt of its kind.
 	var captured, sent error
+	round := checkRound{next: len(a.Checks)}
 	failures := 0
 	for {
 		now := a.clock()
 		if !now.Before(nextCapture) {
 			captured = a.capture(ctx)
 			nextCapture = now.Add(jitter(interval))
+			round.start(now, len(a.Checks))
 		}
 		if !now.Before(nextSend) {
 			// One batch at a time, so a long backlog does not hold up observing.
@@ -169,10 +174,23 @@ func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		a.finish(errors.Join(captured, sent))
+		a.finish(errors.Join(captured, sent, errors.Join(round.failed...)))
 		var refused *RefusedError
 		if errors.As(sent, &refused) {
 			return refused
+		}
+		if round.next < len(a.Checks) {
+			// One check between two turns of the loop, so slow targets do not
+			// hold up observations and reports.
+			round.add(a.measure(ctx, a.Checks[round.next]))
+			if round.next == len(a.Checks) {
+				round.finish(a.clock())
+				a.finish(errors.Join(captured, sent, errors.Join(round.failed...)))
+				if sent == nil {
+					nextSend = a.clock()
+				}
+			}
+			continue
 		}
 		wake := nextCapture
 		if nextSend.Before(wake) {
@@ -236,7 +254,7 @@ func (a *Agent) capture(ctx context.Context) error {
 	if err != nil {
 		err = fmt.Errorf("observation: %w", err)
 	}
-	return errors.Join(err, a.measure(ctx))
+	return err
 }
 
 // deliver sends the next batch, oldest first, and reports whether more waits.

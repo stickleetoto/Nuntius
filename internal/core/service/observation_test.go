@@ -103,7 +103,9 @@ func TestExtendedObservationHidesEmbeddedMAC(t *testing.T) {
 		{Destination: "::/0", Gateway: "fe80::1%enx00e04c680001", Interface: "enx00e04c680001"},
 	}
 	state.DNS.Servers = []string{"fe80::2e0:4cff:fe68:9%3", "fd00::53"}
-	data, err := EncodeObservation(BuildObservation(NewID("node"), state, LinkFacts{Kinds: sampleKinds}, model.DetailExtended))
+	built := BuildObservation("node-"+strings.Repeat("0", 32), state, LinkFacts{Kinds: sampleKinds}, model.DetailExtended)
+	built.ID = "obs-" + strings.Repeat("0", 32) // a random one can contain the digits below
+	data, err := EncodeObservation(built)
 	if err != nil {
 		t.Fatal(err)
 	}

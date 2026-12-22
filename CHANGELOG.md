@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0
+
+### Added
+
+- `env` and `nuntius_env` provide local link, Wi-Fi, DHCPv4, possible tunnel, proxy and firewall observations. Only the CLI accepts `--show-wifi` to include available SSID/BSSID values.
+- `watch --record` keeps up to 100 filtered change batches. Read them through `history --limit N` or `nuntius_history`.
+- Dual-stack route collection on Linux, macOS and Windows, including partial collection warnings.
+
+### Fixed
+
+- HTTP diagnosis removes credentials, paths and query data from proxy metadata.
+- Watch ignores missing and recovered data from failed DNS, socket or route queries. Route failures can be scoped to one address family.
+
+### Compatibility
+
+- Snapshot schema remains at version 1. Recording is opt-in, and existing snapshots remain outside retention.
+- The existing 14 MCP tools remain available alongside the two new read-only tools. Go 1.23 and standard-library-only builds remain supported.
+
 ## 0.4.0
 
 ### Added

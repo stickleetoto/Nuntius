@@ -1,0 +1,310 @@
+// Package agent reports observations of this device to one hub.
+package agent
+
+import (
+	"context"
+	"crypto"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"nuntius/internal/core/model"
+	"nuntius/internal/pki"
+	"nuntius/internal/storage/atomicfile"
+	"nuntius/internal/storage/filelock"
+	"nuntius/internal/storage/records"
+)
+
+const (
+	// One week at the default interval.
+	maxQueued     = 2016
+	maxQueueBytes = 16 << 20
+)
+
+var ErrNotEnrolled = errors.New("this device is not enrolled at a hub: nuntius agent enroll <hub>")
+
+// Credentials keeps the key and certificate in one file, so a crash cannot
+// leave a pair that does not match.
+type Credentials struct {
+	Hub       string `json:"hub"`
+	NodeID    string `json:"node_id"`
+	Alias     string `json:"alias"`
+	Identity  string `json:"identity_pem"`
+	Authority string `json:"authority_pem"`
+}
+
+func (c Credentials) certificate() (tls.Certificate, error) {
+	pair, err := tls.X509KeyPair([]byte(c.Identity), []byte(c.Identity))
+	if err != nil {
+		return pair, fmt.Errorf("stored device certificate: %w", err)
+	}
+	if pair.Leaf == nil {
+		pair.Leaf, err = x509.ParseCertificate(pair.Certificate[0])
+	}
+	return pair, err
+}
+
+func (c Credentials) authority() (*x509.Certificate, error) {
+	certificates, err := pki.DecodeCertificates([]byte(c.Authority))
+	if err != nil {
+		return nil, fmt.Errorf("stored hub certificate: %w", err)
+	}
+	return certificates[0], nil
+}
+
+func newIdentity(key crypto.PrivateKey, certificate *x509.Certificate) (string, error) {
+	data, err := pki.EncodePEM(key, certificate)
+	return string(data), err
+}
+
+// Dropped counts observations that the queue could not keep.
+type Dropped struct {
+	Count int       `json:"count"`
+	First time.Time `json:"first_at"`
+	Last  time.Time `json:"last_at"`
+}
+
+// Report is the outcome of the latest work, kept for the status command.
+type Report struct {
+	UpdatedAt       time.Time  `json:"updated_at"`
+	IntervalSeconds int        `json:"interval_seconds"`
+	LastSuccessAt   *time.Time `json:"last_success_at,omitempty"`
+	LastError       string     `json:"last_error,omitempty"`
+	Refused         bool       `json:"refused,omitempty"`
+	Rejected        int        `json:"rejected"`
+	LastRejection   string     `json:"last_rejection,omitempty"`
+}
+
+// Store keeps the agent state below the Nuntius state root.
+type Store struct{ dir string }
+
+func NewStore(root string) *Store { return &Store{dir: filepath.Join(root, "agent")} }
+
+func (s *Store) path(name string) string { return filepath.Join(s.dir, name) }
+
+func (s *Store) lock(ctx context.Context) (func(), error) {
+	return filelock.Acquire(ctx, s.path("state.lock"))
+}
+
+// read leaves into unchanged when the file does not exist.
+func (s *Store) read(name string, into any) (bool, error) {
+	data, err := os.ReadFile(s.path(name))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(data, into); err != nil {
+		return false, fmt.Errorf("%s is damaged: %w", s.path(name), err)
+	}
+	return true, nil
+}
+
+func (s *Store) write(name string, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return err
+	}
+	return atomicfile.Write(s.path(name), append(data, '\n'), 0o600)
+}
+
+func (s *Store) Credentials() (Credentials, error) {
+	var c Credentials
+	found, err := s.read("credentials.json", &c)
+	if err == nil && !found {
+		err = ErrNotEnrolled
+	}
+	return c, err
+}
+
+// replaceCredentials stores next only while the current file still equals old,
+// so a finished renewal cannot undo a new enrollment.
+func (s *Store) replaceCredentials(ctx context.Context, old, next Credentials) (bool, error) {
+	release, err := s.lock(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	current, err := s.Credentials()
+	if err != nil && !errors.Is(err, ErrNotEnrolled) {
+		return false, err
+	}
+	if current != old {
+		return false, nil
+	}
+	return true, s.write("credentials.json", next)
+}
+
+func (s *Store) queue() records.Dir { return records.Dir{Path: s.path("queue"), Max: maxQueued} }
+
+// enqueue stores an observation before any attempt to send it. The oldest
+// entries make room when the queue is full.
+func (s *Store) enqueue(ctx context.Context, o model.Observation, now time.Time) error {
+	release, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	queue := s.queue()
+	keys, err := queue.Keys()
+	if err != nil {
+		return err
+	}
+	at := now.UTC()
+	if len(keys) > 0 && !at.After(keys[0].At) {
+		at = keys[0].At.Add(1) // keep the order when the clock is set back
+	}
+	added := records.Key{At: at, ID: o.ID}
+	result, err := queue.Add(ctx, added, o)
+	if err != nil {
+		return err
+	}
+	removed := result.Removed
+	keys = append([]records.Key{added}, keys[:len(keys)-len(removed)]...)
+	total := int64(0)
+	for i, key := range keys {
+		if total += queue.Size(key); total <= maxQueueBytes || i == 0 {
+			continue
+		}
+		for _, old := range keys[i:] {
+			if err := queue.Remove(old); err != nil {
+				return err
+			}
+			removed = append(removed, old)
+		}
+		break
+	}
+	return s.countDropped(removed)
+}
+
+func (s *Store) countDropped(keys []records.Key) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	dropped, err := s.Dropped()
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if dropped.Count == 0 || key.At.Before(dropped.First) {
+			dropped.First = key.At
+		}
+		if key.At.After(dropped.Last) {
+			dropped.Last = key.At
+		}
+		dropped.Count++
+	}
+	return s.write("dropped.json", dropped)
+}
+
+func (s *Store) Dropped() (Dropped, error) {
+	var d Dropped
+	_, err := s.read("dropped.json", &d)
+	return d, err
+}
+
+// pending returns queued entries, oldest first.
+func (s *Store) pending() ([]records.Key, error) {
+	keys, err := s.queue().Keys()
+	slices.Reverse(keys)
+	return keys, err
+}
+
+func (s *Store) Queued() (int, error) {
+	keys, err := s.queue().Keys()
+	return len(keys), err
+}
+
+func (s *Store) report() (Report, error) {
+	var r Report
+	_, err := s.read("status.json", &r)
+	return r, err
+}
+
+// reset forgets everything that belonged to a previous hub.
+func (s *Store) reset(ctx context.Context) error {
+	release, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	keys, err := s.queue().Keys()
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if err := s.queue().Remove(key); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"dropped.json", "status.json"} {
+		if err := os.Remove(s.path(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// Status combines the latest report with the current files.
+type Status struct {
+	Hub                 string    `json:"hub"`
+	NodeID              string    `json:"node_id"`
+	Alias               string    `json:"alias"`
+	Running             bool      `json:"running"`
+	Queued              int       `json:"queued"`
+	Dropped             Dropped   `json:"dropped"`
+	CertificateNotAfter time.Time `json:"certificate_not_after"`
+	Report
+}
+
+func (s *Store) Status(ctx context.Context) (Status, error) {
+	c, err := s.Credentials()
+	if err != nil {
+		return Status{}, err
+	}
+	pair, err := c.certificate()
+	if err != nil {
+		return Status{}, err
+	}
+	out := Status{Hub: c.Hub, NodeID: c.NodeID, Alias: c.Alias, CertificateNotAfter: pair.Leaf.NotAfter.UTC()}
+	if out.Report, err = s.report(); err != nil {
+		return Status{}, err
+	}
+	if out.Queued, err = s.Queued(); err != nil {
+		return Status{}, err
+	}
+	if out.Dropped, err = s.Dropped(); err != nil {
+		return Status{}, err
+	}
+	release, err := s.lockRun(ctx)
+	if err == nil {
+		release()
+	}
+	out.Running = errors.Is(err, ErrRunning)
+	return out, nil
+}
+
+var ErrRunning = errors.New("another agent is already running for this device")
+
+func (s *Store) lockRun(ctx context.Context) (func(), error) {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return nil, err
+	}
+	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	release, err := filelock.Acquire(short, s.path("run.lock"))
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, ErrRunning
+	}
+	return release, err
+}

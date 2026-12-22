@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"time"
 
 	"nuntius/internal/release"
@@ -30,6 +32,9 @@ func (a *App) runUpdate(ctx context.Context, args []string, jsonMode bool) error
 	if len(args) == 0 {
 		return errors.New(updateUsage)
 	}
+	if args[0] != "check" {
+		surviveHangup()
+	}
 	switch args[0] {
 	case "check", "apply":
 		return a.updateFrom(ctx, args[0] == "apply", args[1:], jsonMode)
@@ -38,6 +43,11 @@ func (a *App) runUpdate(ctx context.Context, args []string, jsonMode bool) error
 	}
 	return fmt.Errorf("unknown update command %q\n%s", args[0], updateUsage)
 }
+
+// surviveHangup lets a started change finish when the terminal closes, for
+// example with a lost SSH session. Without it, the first message to a closed
+// pipe would end this process too.
+func surviveHangup() { signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE) }
 
 func (a *App) updater(healthWait time.Duration) (update.Updater, error) {
 	executable, err := os.Executable()
@@ -101,6 +111,9 @@ func (a *App) updateFrom(ctx context.Context, apply bool, args []string, jsonMod
 		if jsonMode {
 			return a.printValue(report, true)
 		}
+		for _, note := range report.Notes {
+			fmt.Fprintln(a.err, "note:", note)
+		}
 		fmt.Fprintf(a.out, "Updated from %s to %s (%s). Undo it with: nuntius update rollback\n", report.From, report.To, report.Signature)
 		return nil
 	}
@@ -137,6 +150,9 @@ func (a *App) printUpdateReport(r update.Report) {
 		} else {
 			fmt.Fprintf(a.out, "Service    %s is stopped and stays stopped\n", service)
 		}
+	}
+	for _, note := range r.Notes {
+		fmt.Fprintf(a.out, "Note       %s\n", note)
 	}
 	for _, problem := range r.Problems {
 		fmt.Fprintf(a.out, "Problem    %s\n", problem)

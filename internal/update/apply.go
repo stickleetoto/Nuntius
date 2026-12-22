@@ -8,11 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"nuntius/internal/osservice"
-	"nuntius/internal/storage/filelock"
+	"nuntius/internal/release"
 )
 
 const (
@@ -25,12 +26,6 @@ type ProblemsError []string
 
 func (e ProblemsError) Error() string {
 	return "the update was not started:\n  - " + strings.Join(e, "\n  - ")
-}
-
-func (u Updater) lock(ctx context.Context) (func(), error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return filelock.Acquire(ctx, filepath.Join(u.Home, "update", "update.lock"))
 }
 
 // Apply checks the release, replaces the program and restarts the services
@@ -49,6 +44,14 @@ func (u Updater) Apply(ctx context.Context, source string, opts Options) (Report
 	if len(p.Problems) > 0 {
 		return p.Report, ProblemsError(p.Problems)
 	}
+	unlock, err := u.lockProgram(ctx)
+	if err != nil {
+		return p.Report, err
+	}
+	defer unlock()
+	if now, err := sumFile(u.Executable); err != nil || now != p.installed {
+		return p.Report, errors.Join(errors.New("nothing was changed, because another update replaced the program meanwhile"), err)
+	}
 	staged, err := u.stage(p.program)
 	if err != nil {
 		return p.Report, fmt.Errorf("prepare the new program: %w", err)
@@ -57,118 +60,176 @@ func (u Updater) Apply(ctx context.Context, source string, opts Options) (Report
 	if err := runsAs(ctx, staged, p.To); err != nil {
 		return p.Report, fmt.Errorf("nothing was changed: %w", err)
 	}
+	return p.Report, u.install(context.WithoutCancel(ctx), p, staged)
+}
 
-	// From here on an interruption must not leave a half-finished state.
-	ctx = context.WithoutCancel(ctx)
+// install must not stop half way, so it runs without a deadline.
+func (u Updater) install(ctx context.Context, p plan, staged string) error {
 	var running []Service
 	for _, service := range p.Services {
 		if service.Running {
 			running = append(running, service)
 		}
 	}
+	err := u.writeJournal(journal{From: p.From, To: p.To, SHA256: p.installed, Installed: release.Sum(p.program), Services: recorded(running)})
+	if err != nil {
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
 	resume := func(cause error, stopped []Service) error {
-		for _, service := range stopped {
-			cause = errors.Join(cause, u.start(ctx, service))
-		}
-		return cause
+		return errors.Join(cause, u.startAll(ctx, stopped), u.closeJournal())
 	}
 	for i, service := range running {
 		u.log("Stopping %s", service)
 		if err := u.stop(ctx, service); err != nil {
-			return p.Report, resume(fmt.Errorf("nothing was changed: %w", err), running[:i+1])
+			return resume(fmt.Errorf("nothing was changed: %w", err), running[:i+1])
 		}
 	}
 	saved, err := u.saveBackup(p, running)
 	if err != nil {
-		return p.Report, resume(fmt.Errorf("nothing was changed, because the backup failed: %w", err), running)
+		return resume(fmt.Errorf("nothing was changed, because the backup failed: %w", err), running)
 	}
 	if err := replace(u.Executable, staged); err != nil {
-		return p.Report, resume(fmt.Errorf("the program was not replaced: %w", err), running)
+		return resume(fmt.Errorf("the program was not replaced: %w", err), running)
 	}
 	u.log("Installed version %s", p.To)
 	for _, service := range running {
 		if err := u.start(ctx, service); err != nil {
 			u.log("%s failed with version %s, returning to %s", service, p.To, p.From)
 			failure := fmt.Errorf("version %s did not keep running: %w", p.To, err)
-			if err := u.restore(ctx, saved, running, false); err != nil {
-				return p.Report, errors.Join(failure, fmt.Errorf("returning to version %s failed too: %w", p.From, err))
+			if err := u.restore(ctx, saved, p.homes, running, false); err != nil {
+				return errors.Join(failure, fmt.Errorf("returning to version %s failed too: %w", p.From, err))
 			}
-			return p.Report, fmt.Errorf("%w; version %s is back in place and running", failure, p.From)
+			return fmt.Errorf("%w; version %s is back in place and running", failure, p.From)
 		}
 	}
-	return p.Report, nil
+	return u.closeJournal()
 }
 
-// Rollback returns to the version before the latest update. restoreAll also
-// brings back every setting from that time instead of only unreadable ones.
+// Rollback returns to the version before the latest update and also finishes
+// what an interruption left. restoreAll brings back every setting from that
+// time instead of only missing, damaged and unreadable ones.
 func (u Updater) Rollback(ctx context.Context, restoreAll bool) (from, to string, err error) {
 	release, err := u.lock(ctx)
 	if err != nil {
 		return "", "", err
 	}
 	defer release()
-	saved, err := u.loadBackup()
+	saved, noBackup := u.loadBackup()
+	if noBackup != nil && !errors.Is(noBackup, ErrNoBackup) {
+		return "", "", noBackup
+	}
+	if noBackup == nil {
+		// The saved program itself can run this when the installed one is broken.
+		if sameFile(u.Executable, filepath.Join(saved.dir, saved.Program)) {
+			u.Executable = saved.Executable
+		}
+		if !sameFile(u.Executable, saved.Executable) {
+			return "", "", fmt.Errorf("the backup in %s belongs to %s, not to this program", saved.dir, saved.Executable)
+		}
+	}
+	open, err := u.openJournal()
 	if err != nil {
 		return "", "", err
 	}
-	if _, err := saved.program(); err != nil {
+	if open == nil && noBackup != nil {
+		return "", "", noBackup
+	}
+	unlock, err := u.lockProgram(ctx)
+	if err != nil {
 		return "", "", err
 	}
-	// The saved program itself can run this when the installed one is broken.
-	u.Executable = saved.Executable
+	defer unlock()
+	if open, err = u.openJournal(); err != nil {
+		return "", "", err
+	}
+	if open != nil && open.Home != u.Home {
+		return "", "", u.otherHome(*open)
+	}
+	installed, err := sumFile(u.Executable)
+	if err != nil {
+		return "", "", err
+	}
 	registered, err := u.services(ctx)
 	if err != nil {
 		return "", "", err
 	}
 	var services []Service
 	for _, service := range registered {
-		if service.Running || saved.ran(service) {
+		if service.Running || service.in(saved.Services) || open != nil && service.in(open.Services) {
 			services = append(services, service)
 		}
 	}
-	return saved.To, saved.From, u.restore(context.WithoutCancel(ctx), saved, services, restoreAll)
-}
-
-func (b backup) ran(s Service) bool {
-	for _, service := range b.Services {
-		if service.Role == s.Role && service.System == s.System {
-			return true
-		}
+	ctx = context.WithoutCancel(ctx)
+	// The previous program is in place. Only the end is missing.
+	if open != nil && installed == open.SHA256 && (!open.Rollback || noBackup != nil) {
+		return open.To, open.From, errors.Join(u.startAll(ctx, services), u.closeJournal())
 	}
-	return false
+	switch {
+	case noBackup != nil:
+		return "", "", noBackup
+	case installed == saved.SHA256 && open == nil:
+		return "", "", fmt.Errorf("version %s is already installed", saved.From)
+	case installed != "" && installed != saved.SHA256 && installed != saved.Installed:
+		return "", "", fmt.Errorf("%s is not version %s that update installed, so it stays: replace it by hand if you want version %s back", u.Executable, saved.To, saved.From)
+	}
+	return saved.To, saved.From, u.restore(ctx, saved, u.homes(registered), services, restoreAll)
 }
 
 // restore continues after a failed stop, because a broken version must not
 // stay only for that reason.
-func (u Updater) restore(ctx context.Context, saved backup, services []Service, all bool) error {
+func (u Updater) restore(ctx context.Context, saved backup, homes []string, services []Service, all bool) error {
 	program, err := saved.program()
 	if err != nil {
 		return err
+	}
+	settings := map[string]map[string][]byte{}
+	for _, home := range homes {
+		if settings[home], err = saved.settings(home); err != nil {
+			return err
+		}
+	}
+	for _, home := range saved.Homes {
+		if !slices.Contains(homes, home.Path) {
+			u.log("No registered service uses %s, so its settings stay as they are", home.Path)
+		}
 	}
 	staged, err := u.stage(program)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(staged)
+	err = u.writeJournal(journal{Rollback: true, From: saved.From, To: saved.To, SHA256: saved.SHA256, Installed: saved.Installed, Services: recorded(services)})
+	if err != nil {
+		return err
+	}
 	var problems []error
 	for _, service := range services {
 		problems = append(problems, u.stop(ctx, service))
 	}
-	files, err := saved.restoreState(all)
-	problems = append(problems, err)
-	for _, name := range files {
-		u.log("Restored %s", name)
+	incomplete := false
+	for _, home := range homes {
+		if err := u.restoreState(home, settings[home], saved.StateSchemas, all); err != nil {
+			problems, incomplete = append(problems, err), true
+		}
 	}
 	if err := replace(u.Executable, staged); err != nil {
-		return errors.Join(append(problems, err)...)
+		problems, incomplete = append(problems, err), true
 	}
+	problems = append(problems, u.startAll(ctx, services))
+	if incomplete {
+		problems = append(problems, errors.New("this is not finished: solve the problem and repeat nuntius update rollback"))
+	} else {
+		problems = append(problems, saved.close(), u.closeJournal())
+	}
+	return errors.Join(problems...)
+}
+
+func (u Updater) startAll(ctx context.Context, services []Service) error {
+	var problems []error
 	for _, service := range services {
 		problems = append(problems, u.start(ctx, service))
 	}
-	if err := errors.Join(problems...); err != nil {
-		return err
-	}
-	return saved.close()
+	return errors.Join(problems...)
 }
 
 // stage writes the program next to the installed one, so that the final step

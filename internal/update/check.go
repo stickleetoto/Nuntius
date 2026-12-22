@@ -52,6 +52,10 @@ type Service struct {
 	home    string
 }
 
+func (s Service) in(list []backupService) bool {
+	return slices.Contains(list, backupService{s.Role, s.System})
+}
+
 func (s Service) String() string {
 	if s.System {
 		return s.Role + " (system)"
@@ -61,9 +65,11 @@ func (s Service) String() string {
 
 // Report is the result of a check. The update fits when Problems is empty.
 type Report struct {
-	From        string         `json:"from"`
-	To          string         `json:"to"`
-	Commit      string         `json:"commit"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Commit string `json:"commit"`
+	// Modified means that the release was built with uncommitted changes.
+	Modified    bool           `json:"modified"`
 	Archive     string         `json:"archive,omitempty"`
 	Signature   string         `json:"signature"`
 	Key         string         `json:"key,omitempty"`
@@ -72,12 +78,16 @@ type Report struct {
 	SpaceFree   uint64         `json:"space_free"`
 	Services    []Service      `json:"services"`
 	Problems    []string       `json:"problems"`
+	// Notes are worth knowing but do not stop an update.
+	Notes []string `json:"notes"`
 }
 
 type plan struct {
 	Report
 	program []byte
-	homes   []string
+	// installed is the hash of the present program.
+	installed string
+	homes     []string
 }
 
 // Check reads the release files and this installation and changes nothing. It
@@ -88,7 +98,10 @@ func (u Updater) Check(ctx context.Context, source string, opts Options) (Report
 }
 
 func (u Updater) check(ctx context.Context, source string, opts Options) (plan, error) {
-	p := plan{Report: Report{From: u.Version, Signature: release.Unsigned, Services: []Service{}, Problems: []string{}}}
+	p := plan{Report: Report{From: u.Version, Signature: release.Unsigned, Services: []Service{}, Problems: []string{}, Notes: []string{}}}
+	if err := u.checkInstallation(&p); err != nil {
+		return p, err
+	}
 	info, err := os.Stat(source)
 	if err != nil {
 		return p, err
@@ -101,7 +114,18 @@ func (u Updater) check(ctx context.Context, source string, opts Options) (plan, 
 	if err != nil {
 		return p, err
 	}
-	p.To, p.Commit = r.Version, r.Commit
+	order, err := release.CompareVersions(r.Version, u.Version)
+	if err != nil {
+		return p, err
+	}
+	// Without a signature anybody can choose this text.
+	if !commitFormat.MatchString(r.Commit) {
+		return p, fmt.Errorf("%s has an invalid commit %q", release.ProvenanceFile, r.Commit)
+	}
+	p.To, p.Commit, p.Modified = r.Version, r.Commit, r.Modified
+	if r.Modified {
+		p.note("the release was built with uncommitted changes, so commit %s is not its exact source", r.Commit)
+	}
 	if r.Key != "" {
 		p.Signature, p.Key = release.Signed, r.Key
 	} else if !opts.AllowUnsigned {
@@ -117,15 +141,14 @@ func (u Updater) check(ctx context.Context, source string, opts Options) (plan, 
 		p.problem("the release has no program for %s/%s", u.OS, u.Arch)
 		return p, nil
 	}
+	if name := release.ArchiveName(r.Version, u.OS, u.Arch); binary.Archive != name {
+		return p, fmt.Errorf("%s names %q instead of %s", release.ProvenanceFile, binary.Archive, name)
+	}
 	p.Archive = binary.Archive
 	if p.program, err = u.program(r, binary); err != nil {
 		return p, err
 	}
 
-	order, err := release.CompareVersions(r.Version, u.Version)
-	if err != nil {
-		return p, err
-	}
 	if order <= 0 && !opts.AllowDowngrade {
 		p.problem("version %s is not newer than the installed %s: add --allow-downgrade to install it anyway", r.Version, u.Version)
 	}
@@ -139,6 +162,44 @@ func (u Updater) check(ctx context.Context, source string, opts Options) (plan, 
 		return p, err
 	}
 	return p, u.checkSpace(&p)
+}
+
+var commitFormat = regexp.MustCompile(`^[0-9A-Za-z._-]{0,64}$`)
+
+// checkInstallation looks for reasons that no release can solve.
+func (u Updater) checkInstallation(p *plan) error {
+	var err error
+	if p.installed, err = sumFile(u.Executable); err != nil {
+		return err
+	}
+	open, err := u.openJournal()
+	switch {
+	case err != nil:
+		return err
+	case open == nil:
+	case p.installed != "" && p.installed != open.SHA256 && p.installed != open.Installed:
+		p.note("%s. Another program was installed since then, so check the services yourself", open)
+	case open.Home != u.Home:
+		p.problem("%v", u.otherHome(*open))
+	default:
+		p.problem("%s. Finish it first: nuntius update rollback", open)
+	}
+	// Whoever can change the directory of the backup could choose the program
+	// that a later rollback installs. On Windows the backup has its own rights.
+	if elevated() && u.OS != "windows" {
+		if err := onlyAdministrators(existing(u.Home)); err != nil {
+			p.problem("the backup is not safe: %v. With sudo, use sudo -H", err)
+		}
+	}
+	return nil
+}
+
+func (u Updater) otherHome(j journal) error {
+	return fmt.Errorf("%s. It used the state directory %s: run nuntius update rollback as the same user", j, j.Home)
+}
+
+func (p *plan) note(format string, args ...any) {
+	p.Notes = append(p.Notes, fmt.Sprintf(format, args...))
 }
 
 func (p *plan) problem(format string, args ...any) {
@@ -172,12 +233,13 @@ func (u Updater) program(r release.Release, binary release.Binary) ([]byte, erro
 		settings[setting.Key] = setting.Value
 	}
 	if goos, arch := settings["GOOS"], settings["GOARCH"]; goos != u.OS || arch != u.Arch {
-		return nil, fmt.Errorf("the program in %s was built for %s/%s", binary.Archive, goos, arch)
+		return nil, fmt.Errorf("the program in %s was built for %q/%q", binary.Archive, goos, arch)
 	}
 	return program, nil
 }
 
-// services returns the registrations of the installed program.
+// services returns the registrations of the installed program. A definition
+// that the user edited names no program. It probably starts this one.
 func (u Updater) services(ctx context.Context) ([]Service, error) {
 	found := []Service{}
 	for _, manager := range u.Managers {
@@ -186,7 +248,7 @@ func (u Updater) services(ctx context.Context) ([]Service, error) {
 			if err != nil {
 				return nil, fmt.Errorf("cannot read the state of the %s service: %w", role, err)
 			}
-			if status.Registered && sameFile(status.Executable, u.Executable) {
+			if status.Registered && (status.Executable == "" || sameFile(status.Executable, u.Executable)) {
 				found = append(found, Service{Role: role, System: status.System, Running: status.Running, manager: manager, home: status.Home})
 			}
 		}
@@ -203,11 +265,22 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(left, right)
 }
 
+// homes returns the state directories of this user and of the services.
+func (u Updater) homes(services []Service) []string {
+	homes := []string{u.Home}
+	for _, service := range services {
+		if service.home != "" && !slices.Contains(homes, service.home) {
+			homes = append(homes, service.home)
+		}
+	}
+	return homes
+}
+
 func (u Updater) checkState(p *plan, supported map[string]int) error {
-	p.homes = []string{u.Home}
+	p.homes = u.homes(p.Services)
 	for _, service := range p.Services {
-		if service.home != "" && !slices.Contains(p.homes, service.home) {
-			p.homes = append(p.homes, service.home)
+		if service.home == "" {
+			p.note("the definition of the service %s was edited, so its settings are neither checked nor saved", service)
 		}
 	}
 	p.State = map[string]int{}
@@ -221,6 +294,13 @@ func (u Updater) checkState(p *plan, supported map[string]int) error {
 		}
 		for dir, schema := range found {
 			p.State[dir] = max(p.State[dir], schema)
+		}
+		damaged, err := damagedFiles(home)
+		if err != nil {
+			return err
+		}
+		for _, name := range damaged {
+			p.note("%s is damaged", filepath.Join(home, filepath.FromSlash(name)))
 		}
 	}
 	for _, problem := range unreadable(p.State, supported) {
@@ -251,7 +331,7 @@ func (u Updater) checkSpace(p *plan) error {
 			p.SpaceNeeded += uint64(info.Size())
 		}
 	}
-	for i, dir := range []string{filepath.Dir(u.Executable), u.Home} {
+	for i, dir := range append([]string{filepath.Dir(u.Executable)}, p.homes...) {
 		free, err := u.FreeSpace(existing(dir))
 		if err != nil {
 			return fmt.Errorf("free space of %s: %w", dir, err)

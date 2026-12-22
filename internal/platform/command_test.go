@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,10 @@ import (
 // process dies.
 func TestMain(m *testing.M) {
 	switch os.Getenv("NUNTIUS_TEST_PROCESS") {
+	case "runner":
+		os.Setenv("NUNTIUS_TEST_PROCESS", "parent")
+		runTree(context.Background(), os.Args[0])
+		os.Exit(6)
 	case "parent":
 		child := exec.Command(os.Args[0])
 		child.Env = append(os.Environ(), "NUNTIUS_TEST_PROCESS=child")
@@ -57,6 +62,11 @@ func startHeldTree(t *testing.T, ctx context.Context) (conns []net.Conn, done ch
 		_, err := runTree(ctx, os.Args[0])
 		done <- err
 	}()
+	return acceptTree(t, listener), done
+}
+
+func acceptTree(t *testing.T, listener net.Listener) (conns []net.Conn) {
+	t.Helper()
 	names := ""
 	for range 2 {
 		listener.(*net.TCPListener).SetDeadline(time.Now().Add(30 * time.Second))
@@ -72,7 +82,39 @@ func startHeldTree(t *testing.T, ctx context.Context) (conns []net.Conn, done ch
 	if !strings.Contains(names, "parent") || !strings.Contains(names, "child") {
 		t.Fatalf("connected: %q", names)
 	}
-	return conns, done
+	return conns
+}
+
+func wantEnded(t *testing.T, conns []net.Conn) {
+	t.Helper()
+	for _, conn := range conns {
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := conn.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("a process survived: %v", err)
+		}
+	}
+}
+
+// Windows ends the job with the process that owns it. Unix has no equivalent
+// for a whole group, see ARCHITECTURE.md.
+func TestCrashLeavesNoProcess(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows job objects end with their owner")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	runner := exec.Command(os.Args[0])
+	runner.Env = append(os.Environ(), "NUNTIUS_TEST_PROCESS=runner", "NUNTIUS_TEST_ADDRESS="+listener.Addr().String())
+	if err := runner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	conns := acceptTree(t, listener)
+	runner.Process.Kill()
+	runner.Wait()
+	wantEnded(t, conns)
 }
 
 func TestCancelledCommandLeavesNoProcess(t *testing.T) {
@@ -88,12 +130,7 @@ func TestCancelledCommandLeavesNoProcess(t *testing.T) {
 	case <-time.After(killGrace + 5*time.Second):
 		t.Fatal("runTree did not return after cancellation")
 	}
-	for _, conn := range conns {
-		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-		if _, err := conn.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatalf("a process survived cancellation: %v", err)
-		}
-	}
+	wantEnded(t, conns)
 }
 
 func TestRunTreeRefusesAfterCancel(t *testing.T) {

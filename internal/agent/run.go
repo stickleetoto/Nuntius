@@ -241,14 +241,13 @@ func (a *Agent) deliver(ctx context.Context) error {
 			}
 		}
 		sent, err := a.sendBatch(ctx, keys[:min(len(keys), limit)])
-		var answer *HubError
-		if errors.As(err, &answer) && answer.Code == hubapi.CodeInvalid {
+		if invalidContent(err) {
 			// One entry must not block all others. Find it by sending singly.
 			if len(sent) > 1 {
 				limit = 1
 				continue
 			}
-			a.reject(answer.Message)
+			a.reject(err.Error())
 			if err := a.Store.queue().Remove(sent[0]); err != nil {
 				return err
 			}

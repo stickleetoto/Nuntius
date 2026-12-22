@@ -308,7 +308,9 @@ func readRequest(w http.ResponseWriter, r *http.Request, limit int64, into any) 
 		if errors.As(err, &tooLarge) {
 			replyError(w, http.StatusRequestEntityTooLarge, hubapi.CodeInvalid, "request is too large")
 		} else {
-			replyError(w, http.StatusBadRequest, hubapi.CodeInvalid, "request body could not be read")
+			// The connection stalled or broke. The contents may be fine.
+			w.Header().Set("Connection", "close")
+			replyError(w, http.StatusRequestTimeout, hubapi.CodeIncomplete, "request body did not arrive completely")
 		}
 		return len(data), false
 	}

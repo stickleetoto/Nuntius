@@ -1,10 +1,12 @@
 package hub
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -423,6 +425,28 @@ func TestBadRequests(t *testing.T) {
 		if status, code := post(t, d.client, url, []byte(c.body), nil); status != c.status || code != c.code {
 			t.Errorf("%s: %d %s", name, status, code)
 		}
+	}
+}
+
+func TestIncompleteUploadCanBeRetried(t *testing.T) {
+	h := startHub(t, Limits{})
+	d := h.mustEnroll("pi")
+	conn, err := tls.Dial("tcp", h.server.ReportAddr().String(), d.client.Transport.(*http.Transport).TLSClientConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: hub\r\nContent-Length: 100\r\n\r\n{\"protocol\":1,", hubapi.PathReport)
+	conn.CloseWrite()
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var failure hubapi.ErrorResponse
+	if err := json.NewDecoder(response.Body).Decode(&failure); err != nil || response.StatusCode != http.StatusRequestTimeout || failure.Code != hubapi.CodeIncomplete || !response.Close {
+		t.Fatal(response.Status, failure, err)
 	}
 }
 

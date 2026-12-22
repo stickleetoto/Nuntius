@@ -38,9 +38,12 @@ The request holds a new certificate request, the answer the new certificate. The
 | --- | --- | --- |
 | 400, 413 | `invalid_request` | Sends the batch one by one to find the bad entry |
 | 400 | `unsupported_protocol` | Keeps the queue and retries slowly |
+| 408 | `incomplete_request` | Keeps the queue and retries. The body stalled or broke off |
 | 403 | `enrollment_refused` | Stops. The user needs a new code |
 | 403 | `revoked`, `not_enrolled` | Stops with exit code 78 |
 | 429 | `rate_limited` | Waits for `Retry-After`. The hub closes the connection |
 | 503 | `unavailable` | Keeps the queue and retries |
+
+A device deletes an observation only when it is `stored`, `duplicate` or `rejected`, or when 400 or 413 with `invalid_request` answers a request that holds nothing else. It keeps the queue and retries after any other status or code, known or not.
 
 Unknown fields are ignored on both sides. Adding a field keeps version 1.

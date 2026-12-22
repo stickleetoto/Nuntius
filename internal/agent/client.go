@@ -46,6 +46,14 @@ func (e *HubError) Refused() bool {
 	return e.Code == hubapi.CodeRevoked || e.Code == hubapi.CodeUnknownNode
 }
 
+// invalidContent reports that the hub read the request and will never accept
+// it. Every other problem may pass, so nothing may be deleted because of it.
+func invalidContent(err error) bool {
+	var answer *HubError
+	return errors.As(err, &answer) && answer.Code == hubapi.CodeInvalid &&
+		(answer.Status == http.StatusBadRequest || answer.Status == http.StatusRequestEntityTooLarge)
+}
+
 // newClient ignores proxy settings and redirects: a device talks only to the
 // address given at enrollment.
 func newClient(config *tls.Config) *http.Client {

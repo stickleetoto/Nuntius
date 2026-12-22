@@ -67,7 +67,10 @@ try {
     if (Get-Process nuntius -ErrorAction SilentlyContinue) { throw 'a process started' }
     & $program snapshot before
 
-    Invoke-WinGet uninstall --manifest $Manifests --disable-interactivity
+    # A package from a local manifest belongs to no source, so WinGet knows it
+    # only by the name in the list of installed programs.
+    Invoke-WinGet list --name Nuntius --exact --disable-interactivity
+    Invoke-WinGet uninstall --name Nuntius --exact --disable-interactivity
     if ($code -ne 0) { throw 'the removal failed' }
     if (Test-Path $program) { throw 'the program is still there' }
     if (-not (Test-Path (Join-Path $env:NUNTIUS_HOME 'snapshots\before.json'))) { throw 'the snapshot is gone' }

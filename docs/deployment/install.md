@@ -65,7 +65,10 @@ The manifests are generated in the same way and have not been submitted either:
 go run ./tools/release winget -dist dist -out manifests -base-url http://localhost:8000
 winget validate --manifest manifests
 winget install --manifest manifests
+winget uninstall --name Nuntius --exact
 ```
+
+The last command removes the program again. Your data in `%AppData%\Nuntius` stays.
 
 Installing from a local manifest needs `winget settings --enable LocalManifestFiles` from an elevated prompt.
 

@@ -320,10 +320,14 @@ jobs:
           esac
           go build -o "$RUNNER_TEMP/built" ./cmd/nuntius
           $RUN cp "$RUNNER_TEMP/built" "$bin"
+          echo "PROGRAM=$bin" >> "$GITHUB_ENV"
           $RUN bash scripts/package/service-cli.sh "$bin" $options
       - name: Rights of the state directory
         if: always() && runner.os == 'Windows'
         run: bash scripts/package/real-test.sh TestProtectHomeRemovesForeignRights ./internal/osservice
+      - name: Real hub and agent as services
+        if: always()
+        run: bash scripts/package/service-scenario.sh "$PROGRAM" "$SCOPE"
       - name: Service logs
         if: failure() && runner.os == 'Linux'
         run: |

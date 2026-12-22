@@ -227,16 +227,17 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement) (model.De
 			}
 			side.Outcomes[outcome]++
 			for _, answer := range check.DNS {
-				if answer.Source != model.ResolverSystem {
-					continue
-				}
 				var value *float64
 				switch answer.Outcome {
 				case model.DNSTimeout, model.DNSUnreachable, model.DNSMalformed:
 				default:
 					value = &answer.DurationMS
 				}
-				add("dns:"+string(answer.Type), value)
+				metric := "dns:" + string(answer.Type)
+				if answer.Source != model.ResolverSystem {
+					metric += " (" + answer.Source + ")"
+				}
+				add(metric, value)
 			}
 			if strings.HasPrefix(check.Check, model.TargetCheckTCPPrefix) && check.Status != model.CheckSkipped && check.Reason != model.ReasonNotResolved && check.Reason != model.ReasonNoFamily {
 				add(check.Check, check.TCPMS)

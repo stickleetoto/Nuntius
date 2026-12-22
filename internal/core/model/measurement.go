@@ -63,7 +63,8 @@ type HubMeasurement struct {
 // different hosts or address families.
 const SeriesDifferentHosts = "different_hosts"
 
-// DeviceMetric compares one kind of measurement, such as "dns:A" or "ping".
+// DeviceMetric compares one kind of measurement, such as "ping", "dns:A" for
+// the system resolvers or "dns:A (approved)" for approved ones.
 type DeviceMetric struct {
 	Metric string `json:"metric"`
 	SeriesComparison

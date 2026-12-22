@@ -124,6 +124,8 @@ nuntius agent enroll <hub>
 nuntius agent run
 ```
 
+`nuntius agent run --check nas` also sends the results of an [approved target](#approved-targets). `nuntius hub compare laptop pi nas` then shows how both devices reach it.
+
 The hub accepts connections from its own machine only until you add `--allow-remote`. See [how to run a hub](docs/deployment/hub.md) and [what is protected and what is not](docs/security/hub.md).
 
 ## Path examples

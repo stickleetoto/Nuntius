@@ -56,6 +56,55 @@ func TestSlowResolverOnOneDevice(t *testing.T) {
 	}
 }
 
+// The same scenario through a hub: both devices send their results, and the hub
+// shows the slow resolver without blaming the silent hop.
+func TestHubComparesTwoDevices(t *testing.T) {
+	h := newDevice(t, model.NetworkState{})
+	h.run(t, "hub", "init")
+	report, enroll := h.serve(t)
+	devices := []device{}
+	for i, name := range []string{"desktop", "pi"} {
+		d := newDevice(t, model.NetworkState{})
+		hops := []string{"192.0.2.1", []string{"192.0.2.2", "*"}[i], "192.0.2.80"}
+		probe := &scriptedProbe{}
+		for range 8 {
+			probe.routes = append(probe.routes, hops)
+		}
+		d.checks.Path.Probe = probe
+		d.checks.Path.Resolver = fixedHost("192.0.2.80")
+		d.checks.DNS.Collector = fixedState{}
+		server := dnstest.Start(t, dnstest.Behavior{Delay: time.Duration(i) * 150 * time.Millisecond, Addresses: []string{"192.0.2.80"}})
+		d.run(t, "dns", "resolver", "add", server.String())
+		d.run(t, "target", "add", "service", "service.example", "--checks", "dns,trace", "-4")
+		d.in = strings.NewReader(strings.TrimSpace(h.run(t, "hub", "code", name)) + "\n")
+		d.run(t, "agent", "enroll", enroll, "--report-address", report)
+		devices = append(devices, d)
+	}
+	devices[0].fail(t, "agent", "run", "--once", "--check", "other")
+	for range 8 {
+		for _, d := range devices {
+			d.run(t, "agent", "run", "--once", "--check", "SERVICE")
+		}
+	}
+	if text := devices[1].run(t, "agent", "status"); !strings.Contains(text, "Checked targets: service") || !strings.Contains(text, "Waiting to be sent: 0") {
+		t.Fatal(text)
+	}
+	var result model.TargetComparison
+	if err := json.Unmarshal([]byte(h.run(t, "hub", "compare", "desktop", "pi", "service", "--json")), &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.Comparable || len(result.Metrics) != 1 || result.Metrics[0].Metric != "dns:A (approved)" || result.Metrics[0].Difference.MedianMS < 100 {
+		t.Fatalf("%+v", result)
+	}
+	if result.B.Outcomes["trace: pass"] != 8 || result.B.Trace.Silent != 1 || !result.B.Trace.Reached {
+		t.Fatalf("%+v", result.B)
+	}
+	text := h.run(t, "hub", "compare", "desktop", "pi", "service")
+	if !strings.Contains(text, "no answer from 1 of them, which does not show a broken connection") {
+		t.Fatal(text)
+	}
+}
+
 func TestTargetCommands(t *testing.T) {
 	d := newDevice(t, model.NetworkState{})
 	d.run(t, "target", "add", "web", "service.example", "--checks", "ping,tcp:443", "--family", "ipv6")

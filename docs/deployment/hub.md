@@ -39,6 +39,23 @@ nuntius agent run
 
 `agent run` observes every five minutes. Set another interval between 30 seconds and 24 hours with `--interval`. `agent run --once` reports a single time, for example from a scheduler.
 
+## Compare how devices reach a target
+
+Approve the same target under the same name on both devices, and name it when you start the agent:
+
+```bash
+nuntius target add nas nas.example --checks dns,tcp:443,ping,trace
+nuntius agent run --check nas
+```
+
+The agent then runs only the approved checks at each interval and sends the results to your hub. After a few intervals, on the hub:
+
+```bash
+nuntius hub compare desktop kitchen-pi nas --since 6h
+```
+
+The comparison uses only the time in which both devices measured, after correcting their clocks. It gives a reason instead of numbers when there is no such time, when a clock difference is unknown, or when the name stands for different hosts. The hub keeps the newest 4,032 results per device, which is two weeks for one target at the default interval.
+
 ## Check the state
 
 `nuntius hub nodes` on the hub:

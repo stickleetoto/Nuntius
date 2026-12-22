@@ -30,6 +30,8 @@ On the hub, a second terminal:
 nuntius hub code kitchen-pi --group home
 ```
 
+A code works for ten minutes, or up to 24 hours with `--ttl`. A hub keeps up to 1,000 valid codes and refuses to make more until some expire.
+
 On the device, paste the code when asked:
 
 ```bash

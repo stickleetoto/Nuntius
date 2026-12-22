@@ -27,8 +27,10 @@ const (
 	MaxCodeLifetime     = 24 * time.Hour
 	DefaultCertDays     = 90
 
-	// keptCodes limits how many finished codes stay for reference.
+	// keptCodes limits how many finished codes stay for reference, maxCodes how
+	// many others may exist at a time.
 	keptCodes = 100
+	maxCodes  = 1000
 )
 
 // Audit actions and outcomes.
@@ -167,10 +169,11 @@ func (a Admin) CreateCode(ctx context.Context, o CodeOptions) (string, model.Enr
 				return err
 			}
 		}
-		state.Codes = append(state.Codes, code)
-		if extra := len(state.Codes) - keptCodes; extra > 0 {
-			state.Codes = slices.Delete(state.Codes, 0, extra)
+		var valid int
+		if state.Codes, valid = pruneCodes(state.Codes, now); valid >= maxCodes {
+			return fmt.Errorf("%d codes are still valid; wait until some expire", valid)
 		}
+		state.Codes = append(state.Codes, code)
 		return nil
 	})
 	if err != nil {
@@ -178,6 +181,26 @@ func (a Admin) CreateCode(ctx context.Context, o CodeOptions) (string, model.Enr
 	}
 	err = a.audit(ctx, model.AuditEntry{Action: ActionCode, NodeID: code.NodeID, Reason: "code:" + code.ID})
 	return hubapi.FormatCode(secret, pki.Fingerprint(authority.Certificate)), code, err
+}
+
+// pruneCodes drops the oldest finished codes and counts the valid ones. Those
+// are never dropped, because their devices could not tell why they are refused.
+func pruneCodes(codes []model.EnrollmentCode, now time.Time) (kept []model.EnrollmentCode, valid int) {
+	finished := func(c model.EnrollmentCode) bool { return c.CancelledAt != nil || !now.Before(c.ExpiresAt) }
+	for _, c := range codes {
+		if !finished(c) {
+			valid++
+		}
+	}
+	extra := len(codes) - valid - keptCodes
+	kept = slices.DeleteFunc(codes, func(c model.EnrollmentCode) bool {
+		if extra <= 0 || !finished(c) {
+			return false
+		}
+		extra--
+		return true
+	})
+	return kept, valid
 }
 
 func codeDigest(secret string) string {

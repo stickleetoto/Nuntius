@@ -258,6 +258,33 @@ func TestRevocationCancelsUnusedCodes(t *testing.T) {
 	}
 }
 
+func TestValidCodesAreNeverDropped(t *testing.T) {
+	h := startHub(t, Limits{})
+	first := h.code(CodeOptions{Alias: "first", Lifetime: time.Hour})
+	add := func(n int, expires time.Time) {
+		if err := h.store.Update(ctx, func(state *hubstore.State) error {
+			for range n {
+				state.Codes = append(state.Codes, model.EnrollmentCode{ExpiresAt: expires})
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(3*keptCodes, time.Now().Add(-time.Minute))
+	add(maxCodes-2, time.Now().Add(time.Hour))
+	h.code(CodeOptions{Alias: "last"})
+	if state, err := h.store.State(ctx); err != nil || len(state.Codes) != keptCodes+maxCodes {
+		t.Fatal(len(state.Codes), err)
+	}
+	if _, _, err := h.admin.CreateCode(ctx, CodeOptions{Lifetime: time.Minute}); err == nil || !strings.Contains(err.Error(), "still valid") {
+		t.Fatal(err)
+	}
+	if d, status, failure := h.enroll(first, service.NewID("node")); d == nil {
+		t.Fatal(status, failure)
+	}
+}
+
 func TestReportResults(t *testing.T) {
 	h := startHub(t, Limits{})
 	d := h.mustEnroll("pi")

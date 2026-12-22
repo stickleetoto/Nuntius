@@ -173,6 +173,12 @@ func read(ctx context.Context, in io.Reader, calls chan<- pending, ended func())
 			}
 			continue
 		}
+		if !isID(req.ID) {
+			if !refuse(nil, -32600, "invalid request: id must be a string or a number") {
+				return nil
+			}
+			continue
+		}
 		for id, earlier := range open {
 			if earlier.ctx.Err() != nil {
 				delete(open, id)
@@ -180,7 +186,7 @@ func read(ctx context.Context, in io.Reader, calls chan<- pending, ended func())
 		}
 		next := pending{request: req}
 		next.ctx, next.cancel = context.WithCancel(ctx)
-		if _, taken := open[req.ID]; isID(req.ID) && !taken {
+		if _, taken := open[req.ID]; !taken {
 			open[req.ID] = next
 		}
 		if !send(next) {

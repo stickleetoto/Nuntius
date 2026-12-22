@@ -243,3 +243,6 @@ func DecodeAuthority(data []byte) (*Authority, error) {
 	}
 	return &Authority{Certificate: certificate, key: key}, nil
 }
+
+// Encode returns the authority certificate and its private key.
+func (a *Authority) Encode() ([]byte, error) { return EncodePEM(a.key, a.Certificate) }

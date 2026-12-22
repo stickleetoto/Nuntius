@@ -80,7 +80,7 @@ func TestIssueNodeRejectsBadRequests(t *testing.T) {
 
 func TestAuthorityRoundTrip(t *testing.T) {
 	a := authority(t)
-	data, err := EncodePEM(a.key, a.Certificate)
+	data, err := a.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}

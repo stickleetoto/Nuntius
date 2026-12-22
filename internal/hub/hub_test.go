@@ -708,6 +708,41 @@ func TestIncompleteUploadCanBeRetried(t *testing.T) {
 	}
 }
 
+func TestMalformedEnrollmentIsAudited(t *testing.T) {
+	h := startHub(t, Limits{RequestsPerMinute: 60, BytesPerMinute: 1 << 20, EnrollPerMinute: 60})
+	authority, _ := h.store.Authority(ctx)
+	c := client(pki.PinnedConfig(pki.Fingerprint(authority.Certificate), "127.0.0.1"))
+	t.Cleanup(c.CloseIdleConnections)
+	id := service.NewID("node")
+	for i, body := range []string{
+		"{", `{"protocol":1,"node_id":"../x","os":"linux","arch":"arm64"}`,
+		`{"protocol":1,"node_id":"` + id + `","os":"\u001b[2J","arch":"arm64"}`,
+		`{"protocol":1,"node_id":"` + id + `","os":"linux","arch":"arm64","certificate_request":"AAAA"}`,
+	} {
+		if status, code := post(t, c, "https://"+h.server.EnrollAddr().String()+hubapi.PathEnroll, []byte(body), nil); status != http.StatusBadRequest {
+			t.Fatal(body, status, code)
+		}
+		h.server.audit.flush(time.Now(), true)
+		if n := h.refusals(hubapi.CodeInvalid); n != i+1 {
+			t.Fatal(body, "is missing from the audit trail")
+		}
+	}
+}
+
+func TestHostChangeIsAudited(t *testing.T) {
+	h := startHub(t, Limits{})
+	if _, err := h.admin.SetHosts(ctx, []string{"Hub.Test.", "192.0.2.1"}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := h.store.Audit(ctx, 1)
+	if err != nil || entries[0].Action != ActionHosts || entries[0].Actor != "local:tester" || entries[0].Reason != "hosts:hub.test,192.0.2.1" {
+		t.Fatal(entries, err)
+	}
+	if config, err := h.store.Config(ctx); err != nil || len(config.Hosts) != 2 {
+		t.Fatal(config, err)
+	}
+}
+
 func TestRemoteListeningIsExplicit(t *testing.T) {
 	for _, c := range []struct {
 		address string

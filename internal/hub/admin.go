@@ -36,6 +36,7 @@ const (
 // Audit actions and outcomes.
 const (
 	ActionInit    = "hub_init"
+	ActionHosts   = "hub_hosts"
 	ActionCode    = "code_create"
 	ActionConnect = "connect"
 	ActionEnroll  = "enroll"
@@ -81,7 +82,10 @@ func (a Admin) SetHosts(ctx context.Context, hosts []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return hosts, a.Store.UpdateConfig(ctx, func(c *hubstore.Config) { c.Hosts = hosts })
+	if err := a.Store.UpdateConfig(ctx, func(c *hubstore.Config) { c.Hosts = hosts }); err != nil {
+		return nil, err
+	}
+	return hosts, a.audit(ctx, model.AuditEntry{Action: ActionHosts, Reason: "hosts:" + strings.Join(hosts, ",")})
 }
 
 // NormalizeHosts accepts host names and IP addresses without ports.

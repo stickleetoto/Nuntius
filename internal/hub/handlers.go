@@ -234,16 +234,22 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		replyLimited(w, wait)
 		return
 	}
+	malformed := func() {
+		s.audit.refuse(model.AuditEntry{Time: s.now(), Action: ActionEnroll, Actor: "unknown", Remote: remote, Reason: hubapi.CodeInvalid})
+	}
 	var request hubapi.EnrollRequest
 	if _, ok := readRequest(w, r, hubapi.MaxEnrollBytes, &request); !ok {
+		malformed()
 		return
 	}
 	if !service.ValidID(service.NodeIDPrefix, request.NodeID) || !platformPattern.MatchString(request.OS) || !platformPattern.MatchString(request.Arch) {
+		malformed()
 		replyError(w, http.StatusBadRequest, hubapi.CodeInvalid, "device ID or platform is invalid")
 		return
 	}
 	certificate, err := s.issue(request.Request, request.NodeID)
 	if err != nil {
+		malformed()
 		replyError(w, http.StatusBadRequest, hubapi.CodeInvalid, err.Error())
 		return
 	}

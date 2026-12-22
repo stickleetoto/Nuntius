@@ -13,10 +13,11 @@ var dist embed.FS
 // Fixed names keep the committed build easy to compare. The ETag makes
 // browsers notice a new version.
 var staticFiles = map[string]struct{ file, contentType string }{
-	"/{$}":      {"index.html", "text/html; charset=utf-8"},
-	"/app.js":   {"app.js", "text/javascript; charset=utf-8"},
-	"/app.css":  {"app.css", "text/css; charset=utf-8"},
-	"/icon.svg": {"icon.svg", "image/svg+xml"},
+	"/{$}":          {"index.html", "text/html; charset=utf-8"},
+	"/app.js":       {"app.js", "text/javascript; charset=utf-8"},
+	"/app.css":      {"app.css", "text/css; charset=utf-8"},
+	"/icon.svg":     {"icon.svg", "image/svg+xml"},
+	"/licenses.txt": {"licenses.txt", "text/plain; charset=utf-8"},
 }
 
 func static(file, contentType string) http.HandlerFunc {

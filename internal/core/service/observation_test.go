@@ -1,0 +1,100 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"nuntius/internal/core/model"
+)
+
+func sampleState() model.NetworkState {
+	return model.NetworkState{
+		CapturedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC),
+		Hostname:   "secret-host", OS: "linux", Arch: "arm64",
+		Interfaces: []model.NetworkInterface{
+			{Name: "lo", MTU: 65536, Flags: []string{"up", "loopback"}, Addresses: []model.IPAddress{{CIDR: "127.0.0.1/8"}}},
+			{Name: "enx00e04c680001", MAC: "00:e0:4c:68:00:01", MTU: 1500, Flags: []string{"up"}, Addresses: []model.IPAddress{{CIDR: "192.168.7.21/24"}}},
+			{Name: "wlan-kim", MTU: 1400, Flags: []string{"up"}},
+		},
+		Routes: []model.Route{
+			{Destination: "0.0.0.0/0", Gateway: "192.168.7.1", Interface: "wlan-kim", Metric: 100},
+			{Destination: "0.0.0.0/0", Gateway: "192.168.7.1", Interface: "enx00e04c680001", Metric: 600},
+		},
+		DNS:         model.DNSConfig{Servers: []string{"192.168.7.1", "fec0:0:0:ffff::1", "fec0:0:0:ffff::2%1"}, Search: []string{"corp.example"}},
+		Listeners:   []model.Listener{{Local: "0.0.0.0:22", Process: "sshd"}},
+		Connections: []model.Connection{{Remote: "203.0.113.9:443", Process: "browser"}},
+	}
+}
+
+var sampleKinds = map[string]model.LinkKind{"lo": model.LinkLoopback, "enx00e04c680001": model.LinkEthernet, "wlan-kim": model.LinkWiFi}
+
+func TestBasicObservationHoldsNoIdentifiers(t *testing.T) {
+	o := BuildObservation(NewID("node"), sampleState(), LinkFacts{Kinds: sampleKinds}, model.DetailBasic)
+	data, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"192.168", "127.0.0.1", "203.0.113", "00:e0:4c", "enx", "wlan-kim", "secret-host", "corp.example", "sshd", "browser", "fec0"} {
+		if strings.Contains(string(data), private) {
+			t.Errorf("basic export contains %q: %s", private, data)
+		}
+	}
+	if o.DNS.ServerCount != 1 || o.DNS.Status != model.DNSConfigured {
+		t.Errorf("DNS %#v", o.DNS)
+	}
+	if o.Routes.IPv4.LinkRef != "wifi-1" || o.Routes.IPv6.Default != model.Absent || len(o.Missing) != 0 {
+		t.Errorf("routes %#v missing %#v", o.Routes, o.Missing)
+	}
+}
+
+func TestEgressOverridesRouteMetric(t *testing.T) {
+	o := BuildObservation(NewID("node"), sampleState(), LinkFacts{Kinds: sampleKinds, EgressIPv4: "enx00e04c680001"}, model.DetailBasic)
+	if o.Routes.IPv4.LinkRef != "ethernet-1" {
+		t.Fatal(o.Routes)
+	}
+}
+
+func TestExtendedObservationListsOnlyConsentedFields(t *testing.T) {
+	o := BuildObservation(NewID("node"), sampleState(), LinkFacts{Kinds: sampleKinds}, model.DetailExtended)
+	data, _ := json.Marshal(o)
+	for _, want := range []string{"secret-host", "192.168.7.21/24", "192.168.7.1", "enx00e04c680001"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, never := range []string{"00:e0:4c", "sshd", "browser", "203.0.113", "corp.example"} {
+		if strings.Contains(string(data), never) {
+			t.Errorf("extended export contains %q", never)
+		}
+	}
+}
+
+func TestFailedCollectionIsUnknownNotAbsent(t *testing.T) {
+	state := sampleState()
+	state.Routes, state.DNS = nil, model.DNSConfig{}
+	state.Warnings = []string{"routes: ::/0: exit status 1", "dns: secret path /home/kim"}
+	o := BuildObservation(NewID("node"), state, LinkFacts{Kinds: sampleKinds}, model.DetailBasic)
+	if o.Routes.IPv4.Default != model.Absent || o.Routes.IPv6.Default != model.PresenceUnknown || o.DNS.Status != model.DNSUnknown {
+		t.Fatalf("%#v %#v", o.Routes, o.DNS)
+	}
+	if len(o.Missing) != 2 || o.Missing[0].Field != "routes.ipv6" || o.Missing[1].Field != "dns" {
+		t.Fatal(o.Missing)
+	}
+	if data, _ := json.Marshal(o); strings.Contains(string(data), "kim") {
+		t.Fatal("collector error text leaked")
+	}
+}
+
+func TestCaptureNeedsRegistration(t *testing.T) {
+	store := &memoryNodes{}
+	s := ObservationService{Nodes: store}
+	if _, err := s.Capture(context.Background(), model.DetailBasic); err == nil || !strings.Contains(err.Error(), "node add") {
+		t.Fatal(err)
+	}
+	if store.identity.ID != "" {
+		t.Fatal("capture created an identity")
+	}
+}

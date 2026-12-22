@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -98,7 +100,30 @@ func tempPrefix(path string) string {
 	return ".nuntius-" + hex.EncodeToString(sum[:8]) + "-"
 }
 
+var tempName = regexp.MustCompile(`^\.nuntius-[0-9a-f]{16}-[0-9]+\.tmp$`)
+
+// staleAfter is far longer than any write takes, so a live one is never hit.
+const staleAfter = time.Hour
+
+// RemoveStale deletes what killed writers left in a directory that belongs to
+// Nuntius. Elsewhere, Write and Create clean up for their own target only.
+func RemoveStale(dir string) { removeStale(dir, "") }
+
+// removeStale is best effort: a leftover must not stop the write that follows.
+func removeStale(dir, prefix string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), prefix) || !tempName.MatchString(e.Name()) || !e.Type().IsRegular() {
+			continue
+		}
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > staleAfter {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
 func stage(path string, data []byte, perm os.FileMode) (string, error) {
+	removeStale(filepath.Dir(path), tempPrefix(path))
 	f, err := os.CreateTemp(filepath.Dir(path), tempPrefix(path)+"*.tmp")
 	if err != nil {
 		return "", err

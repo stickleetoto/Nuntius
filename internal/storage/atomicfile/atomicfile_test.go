@@ -147,3 +147,34 @@ func TestLongestFileNameWorks(t *testing.T) {
 		}
 	}
 }
+
+func TestStaleTemporaryFilesAreRemoved(t *testing.T) {
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "a.json"), filepath.Join(dir, "b.json")
+	old := time.Now().Add(-2 * time.Hour)
+	put := func(name string, at time.Time) string {
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	exists := func(file string) bool { _, err := os.Lstat(file); return err == nil }
+
+	stale, fresh := put(tempPrefix(path)+"123.tmp", old), put(tempPrefix(path)+"456.tmp", time.Now())
+	foreign := put(tempPrefix(other)+"123.tmp", old)
+	lookalike := put(tempPrefix(path)+"notes.tmp", old)
+	if err := Write(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if exists(stale) || !exists(fresh) || !exists(foreign) || !exists(lookalike) {
+		t.Fatal("Write must remove only old temporary files of its own target")
+	}
+	RemoveStale(dir)
+	if exists(foreign) || !exists(fresh) || !exists(lookalike) || !exists(path) {
+		t.Fatal("RemoveStale must remove only old temporary files")
+	}
+}

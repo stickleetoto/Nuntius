@@ -193,6 +193,7 @@ func (a *App) nodeExport(ctx context.Context, args []string, jsonMode bool) erro
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return err
 		}
+		atomicfile.RemoveStale(filepath.Dir(path))
 	}
 	publish := atomicfile.Create
 	if o.flags["--force"] {

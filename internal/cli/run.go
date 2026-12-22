@@ -123,6 +123,9 @@ func (a *App) Run(parent context.Context, args []string) error {
 		a.printHelp()
 		return nil
 	case "version", "--version":
+		if parsed.json {
+			return a.printValue(version.Build(), true)
+		}
 		fmt.Fprintln(a.out, version.Version)
 		return nil
 	case "env":
@@ -255,6 +258,10 @@ func (a *App) Run(parent context.Context, args []string) error {
 		return a.runHub(ctx, args[1:], parsed.json)
 	case "agent":
 		return a.runAgent(ctx, args[1:], parsed.json)
+	case "service":
+		return a.runService(ctx, args[1:], parsed.json)
+	case "update":
+		return a.runUpdate(ctx, args[1:], parsed.json)
 	case "history":
 		return a.runHistory(ctx, args[1:], parsed.json)
 	case "watch":
@@ -928,8 +935,10 @@ Usage:
   nuntius node add|rename|group|list|observe|export|import|compare|comparisons|forget
   nuntius hub init|hosts|code|serve|nodes|compare|revoke|audit
   nuntius agent enroll|run|status
+  nuntius service install|uninstall|start|stop|status [agent|hub] [--system]
+  nuntius update check|apply|rollback
   nuntius mcp
-  nuntius version
+  nuntius version [--json]
 
 Environment:
   NUNTIUS_HOME      Override config/snapshot directory.
@@ -965,6 +974,11 @@ Hub:
   hub code prints a one-time code. agent enroll uses it on the device, and
   agent run sends basic observations. A hub cannot send commands to a device.
 
+Services and updates:
+  service install registers the agent or hub and starts nothing. service start turns it on.
+  update check and apply read local release files. Nothing is downloaded.
+  update rollback returns to the previous version. Run nuntius update for all options.
+
 MCP:
   nuntius mcp starts a local stdio MCP server. It writes protocol data only to stdout.
 `, version.Version)
@@ -987,10 +1001,7 @@ func Main() int {
 			return 1
 		}
 		fmt.Fprintln(terminalWriter{os.Stderr}, "error:", err)
-		if errors.As(err, new(*agent.RefusedError)) {
-			return exitRefused
-		}
-		return 1
+		return exitCode(err)
 	}
 	return 0
 }

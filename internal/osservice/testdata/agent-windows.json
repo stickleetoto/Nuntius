@@ -1,0 +1,14 @@
+{
+  "Name": "NuntiusAgent",
+  "DisplayName": "Nuntius device agent",
+  "Description": "Nuntius device agent. See https://github.com/stickleetoto/Nuntius",
+  "CommandLine": "\"C:\\Program Files\\Nuntius\\nuntius.exe\" agent run",
+  "Account": "NT SERVICE\\NuntiusAgent",
+  "Environment": [
+    "NUNTIUS_HOME=C:\\ProgramData\\Nuntius"
+  ],
+  "Privileges": [
+    "SeChangeNotifyPrivilege"
+  ],
+  "RestartSeconds": 30
+}

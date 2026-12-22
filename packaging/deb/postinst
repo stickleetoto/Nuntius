@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+	if ! getent passwd nuntius > /dev/null; then
+		useradd --system --user-group --home-dir /var/lib/nuntius --no-create-home --shell /usr/sbin/nologin nuntius
+	fi
+	install -d -m 0700 -o nuntius -g nuntius /var/lib/nuntius
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload
+		# This restarts only services that already run. A new installation starts none.
+		systemctl try-restart nuntius-agent.service nuntius-hub.service || true
+	fi
+fi

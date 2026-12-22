@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+
+PackageIdentifier: stickleetoto.Nuntius
+PackageVersion: 0.9.0
+InstallerType: zip
+NestedInstallerType: portable
+ReleaseDate: 2023-11-14
+Installers:
+- Architecture: x64
+  NestedInstallerFiles:
+  - RelativeFilePath: nuntius-0.9.0-windows-amd64\nuntius.exe
+    PortableCommandAlias: nuntius
+  InstallerUrl: http://localhost:8000/nuntius-0.9.0-windows-amd64.zip
+  InstallerSha256: <HASH OF nuntius-0.9.0-windows-amd64.zip>
+- Architecture: arm64
+  NestedInstallerFiles:
+  - RelativeFilePath: nuntius-0.9.0-windows-arm64\nuntius.exe
+    PortableCommandAlias: nuntius
+  InstallerUrl: http://localhost:8000/nuntius-0.9.0-windows-arm64.zip
+  InstallerSha256: <HASH OF nuntius-0.9.0-windows-arm64.zip>
+ManifestType: installer
+ManifestVersion: 1.6.0

@@ -1,0 +1,72 @@
+.TH NUNTIUS 1 "" "Nuntius" "User Commands"
+.SH NAME
+nuntius \- inspect, compare and diagnose the network of this device
+.SH SYNOPSIS
+.B nuntius
+.I command
+.RI [ options ]
+.SH DESCRIPTION
+Nuntius shows interfaces, routes, DNS, ports and connections, stores snapshots,
+compares them, and checks a target layer by layer.
+The same data is available to local MCP clients through
+.BR "nuntius mcp" .
+.PP
+Run
+.B nuntius help
+for all commands and options.
+.SH SERVICES
+Installing Nuntius starts nothing.
+.B nuntius service install agent
+registers the device agent for the current user, and
+.B nuntius service start agent
+turns it on.
+Packages also contain the system units
+.I nuntius-agent.service
+and
+.IR nuntius-hub.service .
+They run as the account
+.B nuntius
+after
+.BR "systemctl enable --now" .
+.SH UPDATES
+.B nuntius update check
+.I FILE
+examines a local release archive.
+.B nuntius update apply
+.I FILE
+installs it, and
+.B nuntius update rollback
+returns to the previous version.
+Use the package manager instead when it installed Nuntius.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+An error.
+.TP
+.B 78
+A service was refused permanently and must not restart.
+.TP
+.B 130
+Interrupted.
+.SH ENVIRONMENT
+.TP
+.B NUNTIUS_HOME
+Directory for snapshots, history and device data.
+.TP
+.B NUNTIUS_TIMEOUT
+Default time limit of a command, for example 15s.
+.SH FILES
+.TP
+.I ~/.config/Nuntius
+State of a user on Linux.
+.TP
+.I /var/lib/nuntius
+State of the system services.
+.TP
+.I /etc/nuntius/nuntius.env
+Environment of the system services.
+.SH SEE ALSO
+https://github.com/stickleetoto/Nuntius

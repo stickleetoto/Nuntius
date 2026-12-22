@@ -18,7 +18,7 @@ License:        LicenseRef-Not-Specified
 URL:            https://github.com/stickleetoto/Nuntius
 Packager:       Nuntius contributors <177337355+stickleetoto@users.noreply.github.com>
 AutoReqProv:    no
-Requires(pre):  /usr/sbin/useradd
+Requires(pre):  shadow-utils
 Recommends:     iproute
 Recommends:     iputils
 
@@ -29,6 +29,7 @@ clients. It contains systemd units for the optional device agent and hub.
 Installing the package starts neither of them.
 
 %install
+mkdir -p %{buildroot}
 cp -a %{nuntius_tree}/. %{buildroot}/
 
 %pre

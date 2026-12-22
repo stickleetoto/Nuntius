@@ -101,6 +101,33 @@ func TestAuthorityRoundTrip(t *testing.T) {
 	}
 }
 
+func TestServerCertificateStartsWithTheAuthority(t *testing.T) {
+	created := time.Now().Truncate(time.Second)
+	a, err := NewAuthority(created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := 24 * time.Hour
+	for age, start := range map[time.Duration]time.Time{
+		0:          created.Add(-authorityBackdate),
+		100 * day:  created.Add(-authorityBackdate),
+		1000 * day: created.Add(700 * day),
+	} {
+		now := created.Add(age)
+		c, err := a.IssueServer([]string{"hub.test"}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !c.Leaf.NotBefore.Equal(start) || !c.Leaf.NotAfter.Equal(now.Add(ServerLifetime)) || c.Leaf.NotAfter.Sub(c.Leaf.NotBefore) > 398*day {
+			t.Error(age, c.Leaf.NotBefore, c.Leaf.NotAfter)
+		}
+		// A device that is behind, but not older than the authority.
+		if _, err := c.Leaf.Verify(x509.VerifyOptions{Roots: a.Pool(), DNSName: "hub.test", CurrentTime: start.Add(time.Minute)}); err != nil {
+			t.Error(age, err)
+		}
+	}
+}
+
 // dial returns the client's handshake result against a server certificate.
 func dial(t *testing.T, server tls.Certificate, client *tls.Config) error {
 	t.Helper()

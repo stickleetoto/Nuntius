@@ -14,8 +14,8 @@ type HubNode struct {
 	Node
 	State     HubNodeState `json:"state"`
 	RevokedAt *time.Time   `json:"revoked_at,omitempty"`
-	// Certificates holds the current certificate and, during a renewal, the
-	// new one that the device has not used yet.
+	// Certificates holds the current certificate first, then new ones that the
+	// device has not used yet. The first use of one ends those before it.
 	Certificates []IssuedCertificate `json:"certificates"`
 }
 
@@ -23,6 +23,8 @@ type IssuedCertificate struct {
 	Serial   string    `json:"serial"`
 	IssuedAt time.Time `json:"issued_at"`
 	NotAfter time.Time `json:"not_after"`
+	// Renewal marks a certificate that came from a renewal, not an enrollment.
+	Renewal bool `json:"renewal,omitempty"`
 }
 
 // EnrollmentCode stores only a digest, so the file cannot be used to enroll.
@@ -35,6 +37,10 @@ type EnrollmentCode struct {
 	Group     string     `json:"group,omitempty"`
 	NodeID    string     `json:"node_id,omitempty"`
 	UsedAt    *time.Time `json:"used_at,omitempty"`
+	// Certificate (DER) lets the same device ask again after a lost answer.
+	Certificate []byte `json:"certificate,omitempty"`
+	// CancelledAt is set when the device was revoked before the code was used.
+	CancelledAt *time.Time `json:"cancelled_at,omitempty"`
 }
 
 // HubReport is one stored observation with the hub's view of its arrival.

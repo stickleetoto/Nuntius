@@ -1,6 +1,6 @@
 # Hub protocol, version 1
 
-Devices talk to a hub with HTTP/1.1 over TLS 1.3. All bodies are JSON. The types are in [`internal/hubapi`](../../internal/hubapi/hubapi.go).
+Devices talk to a hub with HTTP/1.1 over TLS 1.3. A device uses one connection; the hub refuses more than four per device. All bodies are JSON. The types are in [`internal/hubapi`](../../internal/hubapi/hubapi.go).
 
 | Request | Port | Client certificate | Body limit |
 | --- | --- | --- | --- |
@@ -10,11 +10,13 @@ Devices talk to a hub with HTTP/1.1 over TLS 1.3. All bodies are JSON. The types
 
 ## Enrollment
 
-The code has the form `nuntius1.<secret>.<fingerprint>`. The fingerprint is the unpadded base64url SHA-256 of the authority certificate. The hub sends that certificate in the handshake. A device must compare it, and check the server name, before it sends anything.
+The code has the form `nuntius1.<secret>.<fingerprint>`. The fingerprint is the unpadded base64url SHA-256 of the authority certificate. The hub sends that certificate in the handshake. A device must compare it, and check the server name, before it sends anything. Both ports use the same certificate, so a device that will report to another name checks that name here as well.
 
 The request holds the code, the device ID, OS, architecture and a PKCS #10 certificate request. The hub ignores all names in the certificate request and issues a certificate for the device ID. The answer contains the device certificate, the authority certificate, the report port and the name the hub uses for the device.
 
-A device ID that the hub already knows is refused unless the code was made for that device.
+A device ID that the hub already knows is refused unless the code was made for that device. That device then has two certificates. The first use of the new one ends the old one.
+
+The answer can get lost. The device therefore stores its new key before it sends the request, and repeats the request with the same key when the user enters the same code again. Until the code expires, the hub returns the same certificate to the same device ID and key. It refuses the code from any other key, after a revocation, and once that certificate was replaced.
 
 ## Reports
 
@@ -30,7 +32,7 @@ An observation must carry the ID of the device whose certificate is used. The ob
 
 ## Renewal
 
-The request holds a new certificate request, the answer the new certificate. The previous certificate works until the first request with the new one.
+The request holds a new certificate request, the answer the new certificate. The previous certificate works until the first request with the new one. An unused earlier renewal ends, an unused enrollment does not.
 
 ## Errors
 
@@ -38,9 +40,13 @@ The request holds a new certificate request, the answer the new certificate. The
 | --- | --- | --- |
 | 400, 413 | `invalid_request` | Sends the batch one by one to find the bad entry |
 | 400 | `unsupported_protocol` | Keeps the queue and retries slowly |
+| 408 | `incomplete_request` | Keeps the queue and retries. The body stalled or broke off |
 | 403 | `enrollment_refused` | Stops. The user needs a new code |
 | 403 | `revoked`, `not_enrolled` | Stops with exit code 78 |
-| 429 | `rate_limited` | Waits for `Retry-After` |
+| 403 | `certificate_expired` | Keeps the queue and retries. The user needs a new code unless a clock is wrong |
+| 429 | `rate_limited` | Waits for `Retry-After`. The hub closes the connection |
 | 503 | `unavailable` | Keeps the queue and retries |
+
+A device deletes an observation only when it is `stored`, `duplicate` or `rejected`, or when 400 or 413 with `invalid_request` answers a request that holds nothing else. It keeps the queue and retries after any other status or code, known or not.
 
 Unknown fields are ignored on both sides. Adding a field keeps version 1.

@@ -1,7 +1,7 @@
 package hubstore
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,21 +10,20 @@ import (
 	"slices"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/storage/atomicfile"
 )
 
 const (
 	auditMaxBytes = 4 << 20
 	auditBackups  = 4
+
+	auditFile = "audit.jsonl"
 )
 
-func auditFile(n int) string {
-	if n == 0 {
-		return "audit.jsonl"
-	}
-	return fmt.Sprintf("audit.%d.jsonl", n)
-}
+// Full files keep their number for good, so rotating is a single rename.
+func auditBackup(n int) string { return fmt.Sprintf("audit.%d.jsonl", n) }
 
-// AppendAudit writes one line and flushes it. Older files rotate away after
+// AppendAudit writes one line and flushes it. Older files are deleted after
 // about 20 MiB in total.
 func (s *Store) AppendAudit(ctx context.Context, entry model.AuditEntry) error {
 	line, err := json.Marshal(entry)
@@ -36,14 +35,12 @@ func (s *Store) AppendAudit(ctx context.Context, entry model.AuditEntry) error {
 		return err
 	}
 	defer release()
-	if info, err := os.Stat(s.path(auditFile(0))); err == nil && info.Size() >= auditMaxBytes {
-		for n := auditBackups; n > 0; n-- {
-			if err := os.Rename(s.path(auditFile(n-1)), s.path(auditFile(n))); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-		}
+	if info, err := os.Stat(s.path(auditFile)); err == nil && info.Size() >= auditMaxBytes {
+		// Windows cannot rename a file that is being read. The file then grows
+		// a little more and the next entry tries again.
+		_ = s.rotateAudit()
 	}
-	f, err := os.OpenFile(s.path(auditFile(0)), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(s.path(auditFile), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -64,41 +61,95 @@ func (s *Store) AppendAudit(ctx context.Context, entry model.AuditEntry) error {
 	return err
 }
 
-// Audit returns the newest entries first. A line cut off by a power loss is
-// skipped instead of hiding the rest.
+func (s *Store) rotateAudit() error {
+	numbers, err := s.auditNumbers()
+	if err != nil {
+		return err
+	}
+	next := 1
+	if len(numbers) > 0 {
+		next = numbers[0] + 1
+	}
+	if err := os.Rename(s.path(auditFile), s.path(auditBackup(next))); err != nil {
+		return err
+	}
+	for _, n := range numbers[min(len(numbers), auditBackups-1):] {
+		if err := os.Remove(s.path(auditBackup(n))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// auditNumbers returns the numbers of the full files, newest first.
+func (s *Store) auditNumbers() ([]int, error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var out []int
+	for _, e := range entries {
+		var n int
+		if _, err := fmt.Sscanf(e.Name(), "audit.%d.jsonl", &n); err == nil && n > 0 && e.Name() == auditBackup(n) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	slices.Reverse(out)
+	return out, nil
+}
+
+// Audit returns the newest entries first. Damaged lines are skipped instead of
+// hiding the rest.
 func (s *Store) Audit(ctx context.Context, limit int) ([]model.AuditEntry, error) {
 	out := []model.AuditEntry{}
-	for n := 0; n <= auditBackups && len(out) < limit; n++ {
+	if _, err := os.Stat(s.dir); errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	// A rotation in between would show entries twice.
+	release, err := s.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	numbers, err := s.auditNumbers()
+	if err != nil {
+		return nil, err
+	}
+	names := []string{auditFile}
+	for _, n := range numbers {
+		names = append(names, auditBackup(n))
+	}
+	for _, name := range names {
+		if len(out) >= limit {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		entries, err := s.readAudit(auditFile(n))
+		data, err := atomicfile.Read(s.path(name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
+		entries := parseAudit(data)
 		slices.Reverse(entries)
 		out = append(out, entries[:min(len(entries), limit-len(out))]...)
 	}
 	return out, nil
 }
 
-func (s *Store) readAudit(name string) ([]model.AuditEntry, error) {
-	f, err := os.Open(s.path(name))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+func parseAudit(data []byte) []model.AuditEntry {
 	var out []model.AuditEntry
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 8<<10), 64<<10)
-	for scanner.Scan() {
+	for len(data) > 0 {
+		var line []byte
+		line, data, _ = bytes.Cut(data, []byte{'\n'})
 		var entry model.AuditEntry
-		if json.Unmarshal(scanner.Bytes(), &entry) == nil {
+		if json.Unmarshal(line, &entry) == nil {
 			out = append(out, entry)
 		}
 	}
-	return out, scanner.Err()
+	return out
 }

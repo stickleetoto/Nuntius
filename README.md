@@ -26,8 +26,10 @@ nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
 nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
 nuntius history [--limit 10] [--json]
 nuntius node add|rename|group|list|observe|export|import|compare|comparisons
+nuntius service install|uninstall|start|stop|status [agent|hub] [--system]
+nuntius update check|apply|rollback
 nuntius mcp
-nuntius version
+nuntius version [--json]
 ```
 
 Global finite-command timeout defaults to 60 seconds and can be changed with `--timeout` or `NUNTIUS_TIMEOUT`.
@@ -206,6 +208,13 @@ Example generic MCP config:
 
 MCP remains local stdio and read-oriented. Snapshot creation only writes Nuntius-owned local snapshot files.
 
+## Install, services and updates
+
+- [Install](docs/deployment/install.md) from an archive, deb or rpm, or with a generated Homebrew formula or WinGet manifest. Nothing has been submitted to a package repository.
+- [Verify](docs/deployment/verify.md) release files. There is no release key yet, so current builds are **unsigned**.
+- [Run the agent or hub as a service](docs/deployment/services.md). Installing starts nothing. You turn a service on yourself.
+- [Update and return](docs/deployment/update-rollback.md) with local files. Nuntius never downloads an update.
+
 ## Storage and compatibility
 
 By default Nuntius uses the operating-system user config directory and creates `Nuntius/snapshots`. Set `NUNTIUS_HOME` to override it.
@@ -226,4 +235,4 @@ No third-party Go dependencies are required.
 go build -o nuntius ./cmd/nuntius
 ```
 
-Build targets include Windows/Linux/macOS on amd64 and arm64.
+Build targets include Windows/Linux/macOS on amd64 and arm64. `go run ./tools/release build -out dist` creates reproducible release files with the pinned Go version.

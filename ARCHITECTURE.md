@@ -122,6 +122,14 @@ BuildObservation: explicit field list ---> file ---> DecodeObservation: validati
 
 `atomicfile` flushes and renames every state file. `filelock` holds an operating system lock during each read-modify-write cycle in `nodestore`.
 
+## Releases, services and updates
+
+- `internal/release` defines the files of a release and checks hashes, provenance and signature. `tools/release` writes these files.
+- `internal/osservice` renders systemd, launchd and Windows definitions as pure functions and controls them behind one `Manager` interface. `osservice.Run` connects a long-running command to the service manager.
+- `internal/update` checks a release completely, then stops services, backs up, replaces the program, starts services and returns to the backup when one fails.
+
+See [ADR 0004](docs/adr/0004-release-signing.md) and [ADR 0005](docs/adr/0005-operating-system-services.md).
+
 ## Environment and privacy
 
 `EnvironmentProbe` reads local interface metadata and optional OS tools under the request context. Each optional command has a five-second ceiling. Proxy reporting uses a fixed list of variable names. Missing providers leave fields unset or produce warnings. `EnvironmentService` applies a second identifier filter before returning the report. The MCP entry point always requests redaction. The snapshot model does not contain an environment report.

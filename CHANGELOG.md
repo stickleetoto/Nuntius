@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 (unreleased)
+
+### Added
+
+- `tools/release` builds archives for six platforms that are identical for the same commit, with checksums, a CycloneDX component list and a provenance file that links each program to its commit.
+- Signing and verification of the checksum list with OpenSSH keys. No release key exists yet, so builds are marked as unsigned.
+- deb and rpm packages for amd64 and arm64 with systemd units that stay disabled, and generated Homebrew and WinGet files. Nothing has been submitted to a package repository.
+- `service install`, `uninstall`, `start`, `stop` and `status` run the agent or hub with systemd, launchd or the Windows service manager. Installing starts nothing, and a permanently refused device is not restarted.
+- `update check`, `apply` and `rollback` work with local release files. An update stops before any change when the platform, version, data format or disk space does not fit. It returns to the previous version when a service does not start.
+- `version --json` prints the source commit, Go version and platform.
+
+### Compatibility
+
+- The plain `version` output, all earlier commands and MCP tools, and all data formats are unchanged. No third-party dependency was added.
+
 ## 0.6.0
 
 ### Added

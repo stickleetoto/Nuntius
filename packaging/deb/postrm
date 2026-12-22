@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload || true
+fi
+if [ "$1" = purge ] && [ -d /var/lib/nuntius ]; then
+	echo "Device data and hub keys are still in /var/lib/nuntius. Delete the directory if you no longer need them."
+fi

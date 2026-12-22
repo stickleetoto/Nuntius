@@ -14,11 +14,13 @@ import (
 const usage = `usage: go run ./tools/release <command> [options]
 
   build    -out DIR [-targets linux/amd64,...] [-allow-modified]
+  deb      -dist DIR [-arch amd64,arm64]            needs dpkg-deb
+  rpm      -dist DIR [-arch amd64,arm64]            needs rpmbuild
   verify   -dist DIR [-allowed-signers FILE]
   sign     -dist DIR -key FILE
 
-Run it from the root of the repository. Signing comes last, because a signed
-release cannot change.`
+Run it from the root of the repository. Signing comes after deb and rpm, because
+a signed release cannot change.`
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -33,7 +35,7 @@ func run(args []string) error {
 	}
 	options := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	commands := map[string]func(*flag.FlagSet, []string) error{
-		"build": runBuild, "verify": runVerify, "sign": runSign,
+		"build": runBuild, "deb": runDeb, "rpm": runRPM, "verify": runVerify, "sign": runSign,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
@@ -74,6 +76,28 @@ func runBuild(options *flag.FlagSet, args []string) error {
 		return err
 	}
 	return describe(*out, "")
+}
+
+func packageOptions(options *flag.FlagSet, args []string) (dist, arch string, err error) {
+	options.StringVar(&dist, "dist", "dist", "directory with the release files")
+	options.StringVar(&arch, "arch", "amd64,arm64", "comma-separated architectures")
+	return dist, arch, parse(options, args)
+}
+
+func runDeb(options *flag.FlagSet, args []string) error {
+	dist, arch, err := packageOptions(options, args)
+	if err != nil {
+		return err
+	}
+	return addPackages(dist, ".", arch, buildDeb)
+}
+
+func runRPM(options *flag.FlagSet, args []string) error {
+	dist, arch, err := packageOptions(options, args)
+	if err != nil {
+		return err
+	}
+	return addPackages(dist, ".", arch, buildRPM)
 }
 
 func runVerify(options *flag.FlagSet, args []string) error {

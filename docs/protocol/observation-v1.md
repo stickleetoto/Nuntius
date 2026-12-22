@@ -50,7 +50,8 @@ All fields above are required except `routes.*.link`.
 ## Reader rules
 
 - Another `format` or `schema_version` is refused before any other check.
-- Every missing or invalid field is reported with a JSON pointer such as `/links/0/mtu`.
+- Every missing or invalid field is reported with a JSON pointer such as `/links/0/mtu`, up to 100 per file.
+- Field names are case-sensitive. A name that differs from a known one only in case, such as `LINKS`, is refused.
 - Unknown fields are ignored and are not stored.
 - Text with control or formatting characters is refused, so a file cannot rewrite the reader's terminal.
 - The same `observation_id` with the same contents counts once. With other contents it is refused.

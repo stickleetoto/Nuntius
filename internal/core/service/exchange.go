@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -35,7 +38,9 @@ func EncodeObservation(o model.Observation) ([]byte, error) {
 // FieldError points at one problem using a JSON pointer such as /links/0/mtu.
 type FieldError struct{ Pointer, Problem string }
 
-// ExchangeError lists every problem found in an exchange file.
+const maxProblems = 100
+
+// ExchangeError lists the problems found in an exchange file, up to maxProblems.
 type ExchangeError struct{ Fields []FieldError }
 
 func (e *ExchangeError) Error() string {
@@ -47,7 +52,10 @@ func (e *ExchangeError) Error() string {
 }
 
 func (e *ExchangeError) add(pointer, problem string) {
-	e.Fields = append(e.Fields, FieldError{pointer, problem})
+	found := FieldError{pointer, problem}
+	if len(e.Fields) < maxProblems && !slices.Contains(e.Fields, found) {
+		e.Fields = append(e.Fields, found)
+	}
 }
 
 // ReadObservation stops reading as soon as the size limit is exceeded.
@@ -80,18 +88,20 @@ func DecodeObservation(data []byte) (model.Observation, error) {
 	if v, ok := raw["schema_version"].(float64); !ok || v != model.ObservationVersion {
 		return model.Observation{}, &ExchangeError{Fields: []FieldError{{"/schema_version", fmt.Sprintf("this Nuntius reads version %d only", model.ObservationVersion)}}}
 	}
+	// The second pass keeps number text, because 1.0 and 1e3 are not integers here.
+	numbers := json.NewDecoder(bytes.NewReader(data))
+	numbers.UseNumber()
+	if err := numbers.Decode(&raw); err != nil {
+		return model.Observation{}, err
+	}
 	problems := &ExchangeError{}
+	checkTypes(raw, reflect.TypeFor[model.Observation](), "", problems)
 	requireFields(raw, "", observationFields, problems)
 	if len(problems.Fields) > 0 {
 		return model.Observation{}, problems
 	}
 	var o model.Observation
 	if err := json.Unmarshal(data, &o); err != nil {
-		var wrong *json.UnmarshalTypeError
-		if errors.As(err, &wrong) {
-			problems.add("/"+strings.ReplaceAll(wrong.Field, ".", "/"), "wrong type "+wrong.Value)
-			return model.Observation{}, problems
-		}
 		return model.Observation{}, fmt.Errorf("invalid observation: %w", err)
 	}
 	validateObservation(&o, problems)
@@ -100,6 +110,65 @@ func DecodeObservation(data []byte) (model.Observation, error) {
 	}
 	o.ObservedAt = o.ObservedAt.UTC()
 	return o, nil
+}
+
+// checkTypes compares parsed JSON with the Go type it will be decoded into.
+// encoding/json reports wrong types without a list index and accepts keys in any
+// case, which would fill a field that the exact-name checks never saw.
+func checkTypes(value any, want reflect.Type, pointer string, problems *ExchangeError) {
+	if value == nil {
+		return
+	}
+	if want.Kind() == reflect.Pointer {
+		want = want.Elem()
+	}
+	ok, expected := true, ""
+	switch {
+	case want == reflect.TypeFor[time.Time]():
+		var text string
+		text, ok = value.(string)
+		ok = ok && new(time.Time).UnmarshalText([]byte(text)) == nil
+		expected = "an RFC 3339 time"
+	case want.Kind() == reflect.Struct:
+		var object map[string]any
+		object, ok = value.(map[string]any)
+		expected = "an object"
+		for _, key := range sortedKeys(object) {
+			for i := range want.NumField() {
+				field := want.Field(i)
+				name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+				if key == name {
+					checkTypes(object[key], field.Type, pointer+"/"+key, problems)
+				} else if strings.EqualFold(key, name) {
+					problems.add(pointer+"/"+key, fmt.Sprintf("must be spelled %q", name))
+				}
+			}
+		}
+	case want.Kind() == reflect.Slice:
+		var items []any
+		items, ok = value.([]any)
+		expected = "an array"
+		for i, item := range items {
+			checkTypes(item, want.Elem(), fmt.Sprintf("%s/%d", pointer, i), problems)
+		}
+	case want.Kind() == reflect.Int:
+		var number json.Number
+		number, ok = value.(json.Number)
+		if ok {
+			_, err := strconv.Atoi(number.String())
+			ok = err == nil
+		}
+		expected = "an integer"
+	case want.Kind() == reflect.Bool:
+		_, ok = value.(bool)
+		expected = "true or false"
+	default:
+		_, ok = value.(string)
+		expected = "a string"
+	}
+	if !ok {
+		problems.add(pointer, "must be "+expected)
+	}
 }
 
 // A required field is a nested set of fields, a list with required item
@@ -202,20 +271,23 @@ func validateObservation(o *model.Observation, problems *ExchangeError) {
 }
 
 func validateExtended(e *model.ExtendedDetail, check func(bool, string, string)) {
-	text := func(pointer string, values ...string) {
-		for _, value := range values {
-			check(plainText(value), pointer, "contains control characters or is too long")
+	text := func(pointer, value string) {
+		check(plainText(value), pointer, "contains control characters or is too long")
+	}
+	list := func(pointer string, values []string) {
+		for i, value := range values {
+			text(fmt.Sprintf("%s/%d", pointer, i), value)
 		}
 	}
 	text("/extended/hostname", e.Hostname)
-	text("/extended/default_gateways", e.Gateways...)
-	text("/extended/dns_servers", e.DNSServers...)
+	list("/extended/default_gateways", e.Gateways)
+	list("/extended/dns_servers", e.DNSServers)
 	check(len(e.Links) <= maxObservedLinks, "/extended/links", "has too many entries")
 	for i, link := range e.Links {
 		at := fmt.Sprintf("/extended/links/%d", i)
 		check(refPattern.MatchString(link.Ref), at+"/ref", "is not a link reference")
 		text(at+"/name", link.Name)
-		text(at+"/addresses", link.Addresses...)
+		list(at+"/addresses", link.Addresses)
 	}
 }
 

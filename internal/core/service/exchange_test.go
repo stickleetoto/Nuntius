@@ -145,3 +145,58 @@ func FuzzDecodeObservation(f *testing.F) {
 		}
 	})
 }
+
+// encoding/json matches keys without regard to case, so a variant would fill a
+// field that the checks on the exact name never saw.
+func TestDecodeRejectsKeysInAnotherCase(t *testing.T) {
+	data, _ := encodedSample(t, model.DetailExtended)
+	for _, pointer := range []string{
+		"/FORMAT", "/LINKS", "/Extended", "/lin\u212as" /* Kelvin sign */, "/source/OS", "/links/1/Mtu", "/routes/IPv4", "/routes/ipv4/LINK",
+		"/dns/server_Count", "/extended/DNS_servers", "/extended/links/1/Name",
+	} {
+		_, err := DecodeObservation(edit(t, data, pointer, 1))
+		if err == nil || !strings.Contains(err.Error(), pointer+": must be spelled") {
+			t.Errorf("%s: %v", pointer, err)
+		}
+	}
+}
+
+func TestDecodeLocatesWrongTypes(t *testing.T) {
+	data, _ := encodedSample(t, model.DetailExtended)
+	want := map[string]any{
+		"/observed_at": "yesterday", "/links/2/mtu": "1500", "/links/0/mtu": 1.5, "/links/1/up": "yes", "/links/1/ref": 7, "/source/os": []any{},
+		"/routes/ipv4/link": false, "/extended/hostname": 3, "/extended/links/1/name": 4, "/extended/links/1/addresses": "a",
+	}
+	for pointer, value := range want {
+		data = edit(t, data, pointer, value)
+	}
+	_, err := DecodeObservation(data)
+	var problems *ExchangeError
+	if !errors.As(err, &problems) || len(problems.Fields) != len(want) {
+		t.Fatal(err)
+	}
+	for _, f := range problems.Fields {
+		if want[f.Pointer] == nil {
+			t.Error(f)
+		}
+	}
+
+	data, _ = encodedSample(t, model.DetailExtended)
+	for pointer, value := range map[string]any{"/extended/dns_servers": []any{"a", "b\x1b"}, "/extended/links/1/addresses": []any{"a", 5}} {
+		if _, err := DecodeObservation(edit(t, data, pointer, value)); err == nil || !strings.Contains(err.Error(), pointer+"/1:") {
+			t.Error(pointer, err)
+		}
+	}
+}
+
+func TestDecodeLimitsReportedProblems(t *testing.T) {
+	data, _ := encodedSample(t, model.DetailExtended)
+	many := make([]any, 60000)
+	for i := range many {
+		many[i] = 1
+	}
+	_, err := DecodeObservation(edit(t, data, "/extended/dns_servers", many))
+	if err == nil || len(err.Error()) > 16<<10 {
+		t.Fatal(len(err.Error()))
+	}
+}

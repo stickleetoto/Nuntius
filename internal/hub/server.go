@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,8 @@ import (
 	"nuntius/internal/storage/hubstore"
 )
 
+const enrollSources = 6
+
 const (
 	DefaultListen       = "127.0.0.1:8743"
 	DefaultEnrollListen = "127.0.0.1:8744"
@@ -33,7 +36,8 @@ const (
 	shutdownGrace        = 5 * time.Second
 )
 
-// Limits apply to each device separately, except EnrollPerMinute.
+// Limits apply to each device separately. EnrollPerMinute applies to each source
+// address, and enrollSources times that amount to all of them together.
 type Limits struct {
 	RequestsPerMinute float64
 	BytesPerMinute    float64
@@ -63,8 +67,8 @@ type Server struct {
 	log       func(format string, args ...any)
 	audit     *auditor
 
-	requests, bytes, enrollments *limiter
-	connections                  *deviceSlots
+	requests, bytes, enrollments, allEnrollments *limiter
+	connections                                  *deviceSlots
 
 	report, enroll net.Listener
 
@@ -95,10 +99,11 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	logger := log.New(o.Log, "", log.LstdFlags)
 	s := &Server{
 		store: o.Store, authority: authority, config: config, now: func() time.Time { return o.Now().UTC() }, log: logger.Printf,
-		requests:    newLimiter(max(o.Limits.RequestsPerMinute/3, 1), o.Limits.RequestsPerMinute),
-		bytes:       newLimiter(o.Limits.BytesPerMinute, o.Limits.BytesPerMinute),
-		enrollments: newLimiter(o.Limits.EnrollPerMinute, o.Limits.EnrollPerMinute),
-		connections: &deviceSlots{open: map[string]int{}, max: maxDeviceConnections},
+		requests:       newLimiter(max(o.Limits.RequestsPerMinute/3, 1), o.Limits.RequestsPerMinute),
+		bytes:          newLimiter(o.Limits.BytesPerMinute, o.Limits.BytesPerMinute),
+		enrollments:    newLimiter(o.Limits.EnrollPerMinute, o.Limits.EnrollPerMinute),
+		allEnrollments: newLimiter(enrollSources*o.Limits.EnrollPerMinute, enrollSources*o.Limits.EnrollPerMinute),
+		connections:    &deviceSlots{open: map[string]int{}, max: maxDeviceConnections},
 	}
 	s.audit = &auditor{store: o.Store, log: s.log, groups: map[string]*refusals{}}
 	if s.now().After(authority.Certificate.NotAfter) {
@@ -277,6 +282,16 @@ func (h handshakeLog) Write(p []byte) (int, error) {
 		h.s.audit.refuse(model.AuditEntry{Time: h.s.now(), Action: ActionConnect, Actor: "unknown", Remote: remoteHost(address), Reason: reason})
 	}
 	return len(p), nil
+}
+
+// sourceKey groups the addresses that one IPv6 host can choose freely.
+func sourceKey(host string) string {
+	address, err := netip.ParseAddr(host)
+	if err != nil || address.Unmap().Is4() {
+		return host
+	}
+	network, _ := address.WithZone("").Prefix(64)
+	return network.String()
 }
 
 func remoteHost(address string) string {

@@ -229,7 +229,11 @@ func (r refusal) Error() string { return r.message }
 
 func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	remote := remoteHost(r.RemoteAddr)
-	if wait := s.enrollments.take("", 1, s.now()); wait > 0 {
+	wait := s.enrollments.take(sourceKey(remote), 1, s.now())
+	if wait == 0 {
+		wait = s.allEnrollments.take("", 1, s.now())
+	}
+	if wait > 0 {
 		s.audit.refuse(model.AuditEntry{Time: s.now(), Action: ActionEnroll, Actor: "unknown", Remote: remote, Reason: hubapi.CodeLimited})
 		replyLimited(w, wait)
 		return

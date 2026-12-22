@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -193,6 +194,16 @@ func (h *testHub) refusals(reason string) (n int) {
 		}
 	}
 	return n
+}
+
+// waitForRefusals allows for entries that the hub writes after its answer.
+func (h *testHub) waitForRefusals(reason string, want int) {
+	h.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); h.refusals(reason) != want; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("%d refusals for %s, want %d", h.refusals(reason), reason, want)
+		}
+	}
 }
 
 func TestCodeWorksOnce(t *testing.T) {
@@ -493,9 +504,7 @@ func TestExpiredCertificateIsRefused(t *testing.T) {
 	if _, err := h.dial(d); err == nil {
 		t.Fatal("on a new connection")
 	}
-	if n := h.refusals("certificate_expired"); n != 2 {
-		t.Fatal(n, "refusals in the audit trail")
-	}
+	h.waitForRefusals("certificate_expired", 2)
 }
 
 // The hub makes a new certificate at every start.
@@ -524,6 +533,40 @@ func TestLimitsArePerDevice(t *testing.T) {
 	}
 	if h.refusals(hubapi.CodeLimited) != 1 {
 		t.Fatal("repeated refusals were not grouped")
+	}
+}
+
+func TestEnrollmentLimits(t *testing.T) {
+	h := startHub(t, Limits{RequestsPerMinute: 60, BytesPerMinute: 1 << 20, EnrollPerMinute: 2})
+	enroll := func(source string) int {
+		r := httptest.NewRequest(http.MethodPost, hubapi.PathEnroll, strings.NewReader("{"))
+		r.RemoteAddr = source
+		w := httptest.NewRecorder()
+		h.server.handleEnroll(w, r)
+		return w.Code
+	}
+	const tries = 5 // the budget refills a little between requests
+	last := 0
+	for range tries {
+		last = enroll("192.0.2.1:1000")
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatal("no limit per source", last)
+	}
+	if got := enroll("192.0.2.2:1000"); got != http.StatusBadRequest {
+		t.Fatal("one source used up the limit of another", got)
+	}
+	for i := range tries {
+		last = enroll(fmt.Sprintf("[2001:db8::%d]:1000", i+1))
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatal("no limit per IPv6 network", last)
+	}
+	for i := range 2 * enrollSources {
+		last = enroll(fmt.Sprintf("198.51.100.%d:1000", i+1))
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatal("no limit for all sources", last)
 	}
 }
 

@@ -16,7 +16,7 @@
 ## What is not protected
 
 - **Someone with access to your account on the hub or device.** Private keys are files. On Linux and macOS only the owner can read them (mode 0600). On Windows they inherit the permissions of your profile folder. They are not encrypted.
-- **A flood from the network** before TLS completes. The hub limits open connections (256 for reports, 16 for enrollment), so an attacker who can reach the port can keep others out. Do not expose the ports to the internet. Use a home network or a VPN such as Tailscale.
+- **A flood from the network.** Enrollment requests are limited to 10 per minute for each source address (/64 network for IPv6) and 60 in total. The hub limits open connections (256 for reports, 16 for enrollment), so an attacker who can reach the port can keep others out. Do not expose the ports to the internet. Use a home network or a VPN such as Tailscale.
 - **A dishonest device.** An enrolled device can send false values about itself.
 - **Traffic patterns.** Someone on the path sees that a device reports, when and how much.
 

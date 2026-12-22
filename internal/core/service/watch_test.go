@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -93,6 +94,16 @@ func TestWatchRecordsOnlySelectedChangesOnRequest(t *testing.T) {
 		}
 		if record && (len(store.batches) != 1 || len(store.batches[0].Events) != 1 || store.batches[0].Events[0].Category != "dns") {
 			t.Fatal(store.batches)
+		}
+	}
+}
+
+func TestWatchIgnoresCollectionFailuresAndRecovery(t *testing.T) {
+	healthy := model.NetworkState{Routes: []model.Route{{Destination: "::/0"}, {Destination: "0.0.0.0/0"}}, DNS: model.DNSConfig{Servers: []string{"::1"}}, Listeners: []model.Listener{{Local: "localhost"}}}
+	partial := model.NetworkState{Warnings: []string{"routes: ::/0: unavailable", "dns: failed", "connections: failed"}}
+	for _, b := range []model.WatchBatch{BuildWatchBatch(healthy, partial, nil), BuildWatchBatch(partial, healthy, nil)} {
+		if len(b.Events) != 1 || b.Events[0].Category != "route" || !strings.HasPrefix(b.Events[0].Before+b.Events[0].After, "0.0.0.0/0") {
+			t.Fatal(b)
 		}
 	}
 }

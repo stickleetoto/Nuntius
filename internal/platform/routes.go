@@ -3,9 +3,10 @@ package platform
 import (
 	"context"
 	"fmt"
-	"nuntius/internal/core/model"
 	"strconv"
 	"strings"
+
+	"nuntius/internal/core/model"
 )
 
 func defaultPrefix(ipv6 bool) string {
@@ -40,12 +41,9 @@ func parseIPRoutes(out string, ipv6 bool) []model.Route {
 		case "blackhole", "unreachable", "prohibit", "throw":
 			continue
 		}
-		r := model.Route{Raw: line}
-		if len(fields) > 0 {
-			r.Destination = fields[0]
-			if r.Destination == "default" {
-				r.Destination = defaultPrefix(ipv6)
-			}
+		r := model.Route{Raw: line, Destination: fields[0]}
+		if r.Destination == "default" {
+			r.Destination = defaultPrefix(ipv6)
 		}
 		for i := 1; i < len(fields); i++ {
 			switch fields[i] {

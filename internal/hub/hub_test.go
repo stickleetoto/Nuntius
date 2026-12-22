@@ -996,3 +996,18 @@ func TestClassify(t *testing.T) {
 		}
 	}
 }
+
+// A name is optional with a group too, but a group must be valid.
+func TestCodeWithGroupOnly(t *testing.T) {
+	h := startHub(t, Limits{})
+	if _, status, _ := h.enroll(h.code(CodeOptions{Group: "home"}), service.NewID(service.NodeIDPrefix)); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	state, err := h.store.State(ctx)
+	if err != nil || len(state.Nodes) != 1 || state.Nodes[0].Group != "home" || !strings.HasPrefix(state.Nodes[0].Alias, "device-") {
+		t.Fatalf("%v %+v", err, state.Nodes)
+	}
+	if _, _, err := (Admin{Store: h.store}).CreateCode(ctx, CodeOptions{Group: "a\nb", Lifetime: time.Hour}); err == nil {
+		t.Error("a group with a line break was accepted")
+	}
+}

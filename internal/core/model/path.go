@@ -2,33 +2,70 @@ package model
 
 import "time"
 
+// ProbeStatus tells what a single probe observed.
+type ProbeStatus string
+
+const (
+	ProbeReply ProbeStatus = "reply"
+	// ProbeNoReply means nothing came back in time. It does not prove that the
+	// connection is broken, because many hosts and routers ignore probes.
+	ProbeNoReply ProbeStatus = "no_reply"
+	// ProbeICMPError means a host answered with an error, such as an expired TTL
+	// or an unreachable destination.
+	ProbeICMPError  ProbeStatus = "icmp_error"
+	ProbeSendFailed ProbeStatus = "send_failed"
+	// ProbeUnparsed means the output of the system command was not understood.
+	// It is neither a success nor a loss.
+	ProbeUnparsed ProbeStatus = "unparsed"
+)
+
+// RTT is a measured round trip. A nil RTTMS means no measurement, which differs
+// from a measured 0. Some tools only report "less than 1 ms": then RTTBelowMS
+// holds that bound and RTTMS its midpoint.
+type RTT struct {
+	RTTMS      *float64 `json:"rtt_ms,omitempty"`
+	RTTBelowMS float64  `json:"rtt_below_ms,omitempty"`
+}
+
 type PingSample struct {
-	Sequence int     `json:"sequence"`
-	Success  bool    `json:"success"`
-	RTTMS    float64 `json:"rtt_ms,omitempty"`
-	Error    string  `json:"error,omitempty"`
+	Sequence int  `json:"sequence"`
+	Success  bool `json:"success"`
+	RTT
+	Status ProbeStatus `json:"status,omitempty"`
+	// Responder is set when an address other than the target answered.
+	Responder string `json:"responder,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 type PingResult struct {
-	Target      string       `json:"target"`
-	ResolvedIP  string       `json:"resolved_ip,omitempty"`
-	StartedAt   time.Time    `json:"started_at"`
-	DurationMS  int64        `json:"duration_ms"`
-	Sent        int          `json:"sent"`
-	Received    int          `json:"received"`
+	Target     string    `json:"target"`
+	ResolvedIP string    `json:"resolved_ip,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+	DurationMS int64     `json:"duration_ms"`
+	Sent       int       `json:"sent"`
+	Received   int       `json:"received"`
+	// Unparsed samples count in Sent but not in LossPercent.
+	Unparsed    int          `json:"unparsed,omitempty"`
 	LossPercent float64      `json:"loss_percent"`
 	MinMS       float64      `json:"min_ms,omitempty"`
 	AvgMS       float64      `json:"avg_ms,omitempty"`
 	MaxMS       float64      `json:"max_ms,omitempty"`
 	JitterMS    float64      `json:"jitter_ms,omitempty"`
 	Samples     []PingSample `json:"samples"`
+	// Incomplete is set when the time limit ended the measurement early.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 type TraceHop struct {
-	Hop      int     `json:"hop"`
-	Address  string  `json:"address,omitempty"`
-	RTTMS    float64 `json:"rtt_ms,omitempty"`
-	TimedOut bool    `json:"timed_out,omitempty"`
+	Hop     int    `json:"hop"`
+	Address string `json:"address,omitempty"`
+	RTT
+	TimedOut bool        `json:"timed_out,omitempty"`
+	Status   ProbeStatus `json:"status,omitempty"`
+	Probes   int         `json:"probes,omitempty"`
+	Replies  int         `json:"replies,omitempty"`
+	// Note is the traceroute annotation, for example !H for host unreachable.
+	Note string `json:"note,omitempty"`
 }
 
 type TraceResult struct {
@@ -39,7 +76,12 @@ type TraceResult struct {
 	MaxHops    int        `json:"max_hops"`
 	Reached    bool       `json:"reached"`
 	Tool       string     `json:"tool,omitempty"`
+	Protocol   string     `json:"protocol,omitempty"`
 	Hops       []TraceHop `json:"hops"`
+	// Unparsed is set when the tool finished but no hop could be read.
+	Unparsed bool `json:"unparsed,omitempty"`
+	// Incomplete is set when the time limit ended the trace early.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 type PathReport struct {

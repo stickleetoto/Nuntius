@@ -665,13 +665,12 @@ func (a *App) printPing(p model.PingResult, jsonMode bool) error {
 	}
 	fmt.Fprintln(a.out)
 	for _, sample := range p.Samples {
-		if sample.Success {
-			fmt.Fprintf(a.out, "  #%d  %.2fms\n", sample.Sequence, sample.RTTMS)
-		} else {
-			fmt.Fprintf(a.out, "  #%d  timeout\n", sample.Sequence)
-		}
+		fmt.Fprintf(a.out, "  #%d  %s\n", sample.Sequence, sampleText(sample))
 	}
-	fmt.Fprintf(a.out, "\nSent %d  Received %d  Loss %.1f%%\n", p.Sent, p.Received, p.LossPercent)
+	fmt.Fprintf(a.out, "\nSent %d  Received %d  Loss %s\n", p.Sent, p.Received, lossText(p))
+	if p.Incomplete {
+		fmt.Fprintln(a.out, "Stopped early: the time limit was reached.")
+	}
 	if p.Received > 0 {
 		fmt.Fprintf(a.out, "RTT  min %.2fms  avg %.2fms  max %.2fms  jitter %.2fms\n", p.MinMS, p.AvgMS, p.MaxMS, p.JitterMS)
 	}
@@ -691,12 +690,9 @@ func (a *App) printTrace(t model.TraceResult, jsonMode bool) error {
 		fmt.Fprintln(a.out, "  (no hops returned)")
 	}
 	for _, hop := range t.Hops {
-		if hop.TimedOut || hop.Address == "" {
-			fmt.Fprintf(a.out, "  %2d  *\n", hop.Hop)
-			continue
-		}
-		fmt.Fprintf(a.out, "  %2d  %-39s %8.2fms\n", hop.Hop, hop.Address, hop.RTTMS)
+		fmt.Fprintln(a.out, hopText(hop))
 	}
+	a.printTraceNotes(t)
 	fmt.Fprintf(a.out, "\nReached: %t  Hops: %d  Duration: %dms\n", t.Reached, len(t.Hops), t.DurationMS)
 	return nil
 }
@@ -707,17 +703,14 @@ func (a *App) printPath(p model.PathReport, jsonMode bool) error {
 	}
 	fmt.Fprintf(a.out, "Nuntius Path: %s\nOverall: %s\n\n", p.Target, strings.ToUpper(p.Overall))
 	if p.Ping != nil {
-		fmt.Fprintf(a.out, "Quality  loss %.1f%%  avg %.2fms  jitter %.2fms\n", p.Ping.LossPercent, p.Ping.AvgMS, p.Ping.JitterMS)
+		fmt.Fprintf(a.out, "Quality  loss %s  avg %.2fms  jitter %.2fms\n", lossText(*p.Ping), p.Ping.AvgMS, p.Ping.JitterMS)
 	}
 	if p.Trace != nil {
 		fmt.Fprintf(a.out, "Route    hops %d  reached=%t\n", len(p.Trace.Hops), p.Trace.Reached)
 		for _, hop := range p.Trace.Hops {
-			if hop.TimedOut || hop.Address == "" {
-				fmt.Fprintf(a.out, "  %2d  *\n", hop.Hop)
-			} else {
-				fmt.Fprintf(a.out, "  %2d  %-39s %8.2fms\n", hop.Hop, hop.Address, hop.RTTMS)
-			}
+			fmt.Fprintln(a.out, hopText(hop))
 		}
+		a.printTraceNotes(*p.Trace)
 	}
 	if len(p.Warnings) > 0 {
 		fmt.Fprintln(a.out, "\nWarnings")

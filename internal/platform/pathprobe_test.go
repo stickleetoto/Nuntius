@@ -2,9 +2,14 @@ package platform
 
 import (
 	"math"
+	"net/netip"
 	"testing"
-	"time"
 )
+
+func parseAddress(text string) netip.Addr {
+	address, _ := netip.ParseAddr(text)
+	return address
+}
 
 func TestParseRTT(t *testing.T) {
 	cases := []struct {
@@ -16,9 +21,9 @@ func TestParseRTT(t *testing.T) {
 		{"Reply from 127.0.0.1: time<1ms", 0.5},
 	}
 	for _, tc := range cases {
-		got := parseRTT(tc.text, 99*time.Millisecond)
-		if got != tc.want {
-			t.Fatalf("parseRTT(%q)=%v want %v", tc.text, got, tc.want)
+		got, ok := echoRTT(tc.text)
+		if !ok || *got.RTTMS != tc.want {
+			t.Fatalf("echoRTT(%q)=%v want %v", tc.text, got, tc.want)
 		}
 	}
 }
@@ -71,14 +76,18 @@ func TestParseTraceOutput(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := parseTraceOutput(tc.output, tc.targetIP, "traceroute", 20)
+			got := parseTrace(tc.output, parseAddress(tc.targetIP), 20)
 			if len(got.Hops) != 1 {
 				t.Fatalf("expected 1 hop, got %#v", got.Hops)
 			}
 
 			hop := got.Hops[0]
-			if math.Abs(hop.RTTMS-tc.wantRTT) > 1e-9 {
-				t.Fatalf("RTTMS=%v want %v", hop.RTTMS, tc.wantRTT)
+			var rtt float64
+			if hop.RTTMS != nil {
+				rtt = *hop.RTTMS
+			}
+			if math.Abs(rtt-tc.wantRTT) > 1e-9 {
+				t.Fatalf("RTTMS=%v want %v", rtt, tc.wantRTT)
 			}
 			if hop.Address != tc.wantAddress {
 				t.Fatalf("Address=%q want %q", hop.Address, tc.wantAddress)

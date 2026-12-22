@@ -175,7 +175,7 @@ func validateObservation(o *model.Observation, problems *ExchangeError) {
 		at := fmt.Sprintf("/links/%d", i)
 		check(refPattern.MatchString(link.Ref) && strings.HasPrefix(link.Ref, string(link.Kind)+"-"), at+"/ref", "does not match its kind")
 		check(!refs[link.Ref], at+"/ref", "is repeated")
-		check(link.MTU >= 0 && link.MTU <= 1<<32-1, at+"/mtu", "is out of range")
+		check(link.MTU >= 0 && int64(link.MTU) <= 1<<32-1, at+"/mtu", "is out of range")
 		refs[link.Ref] = true
 	}
 	for i, route := range []model.DefaultRoute{o.Routes.IPv4, o.Routes.IPv6} {

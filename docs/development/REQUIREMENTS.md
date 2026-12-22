@@ -25,7 +25,7 @@ Specification: [v0.6.md](../roadmap/v0.6.md). Depends on v0.5.
 | 0.6-05 | 교환 형식 | PASS | 698cbce 57788ec fe3dd2a a781fc4 8a345f4 b8749b5 | `TestDecodeNamesEveryMissingField`, `TestDecodeRejectsInvalidValues` | Fuzzed for 9,497 executions in Linux without a failure |
 | 0.6-06 | 파일 내보내기 | PASS | 68d60aa 73e9c17 b8749b5 | `TestFailedWriteKeepsPreviousFile`, `TestExportKeepsExistingFile` | QA killed 150 exports by hand; the target file was never damaged |
 | 0.6-07 | 파일 가져오기 | PASS | a781fc4 8a345f4 4e528e5 26e5022 8d2b014 6fd7771 54c11c0 0cf7f37 b8749b5 b275602 | `TestObservationsAreStoredOnce`, `TestParallelImportsRegisterOnce`, `TestImportRefusesNamedPipe` | Findings of the review are fixed |
-| 0.6-08 | 장치 간 비교 | PASS | 6ee9efa 7c80e5d | `TestOfflineComparisonOfTwoDevices`, `TestFullTunnelIsTheDefaultLink` | Findings of the review are fixed |
+| 0.6-08 | 장치 간 비교 | PASS | 6ee9efa 7c80e5d 3454488 | `TestOfflineComparisonOfTwoDevices`, `TestFullTunnelIsTheDefaultLink` | Findings of the review are fixed |
 | 0.6-09 | 수집기 검증 | PARTIAL | e5c222b | `TestNativeLinkCollection`, Korean WLAN fixture | Service-stopped case measured on Korean Windows. Connected Wi-Fi and a physical Mac are BLOCKED: no hardware |
 | 0.6-10 | 로컬 MCP 조회 | PASS | 172f287 8695a9d 7c80e5d | `TestNodeTools` |  |
 
@@ -36,7 +36,7 @@ Specification: [v0.7.md](../roadmap/v0.7.md). Depends on v0.6.
 | ID | Requirement | Status | Commits | Tests | Verification and remaining issues |
 | --- | --- | --- | --- | --- | --- |
 | 0.7-01 | 허브 시작 | PASS | cfba0e6 20e75e9 | `TestRemoteListeningIsExplicit`, `TestHubAndAgentCommands` |  |
-| 0.7-02 | 최초 등록 | PASS | 45406e3 d9a3393 5b9ec88 cfba0e6 d48b676 9ceb828 40ff5f7 | `TestCodeWorksOnce`, `TestCodeCannotTakeOverDevice`, `TestCodeCanBeRepeatedByTheSameKeyOnly` |  |
+| 0.7-02 | 최초 등록 | PASS | 45406e3 d9a3393 5b9ec88 cfba0e6 d48b676 9ceb828 40ff5f7 165fa65 | `TestCodeWorksOnce`, `TestCodeCannotTakeOverDevice`, `TestCodeCanBeRepeatedByTheSameKeyOnly` |  |
 | 0.7-03 | 장치 인증 | PASS | 4ef1f18 d9a3393 5b9ec88 2874f8c 9a13a5e 0e7c78f | `TestEnrollmentTrustsOnlyTheNamedHub`, `TestReportPortNeedsHubCertificate` |  |
 | 0.7-04 | 인증서 수명 | PASS | 45406e3 d9a3393 c62d396 857f40d 9ceb828 433eb29 18eecfd 0e7c78f 5734e74 | `TestRenewalKeepsOldCertificateUntilNewOneIsUsed`, `TestShortCertificateOutlivesLongInterval`, `TestRevocationCancelsUnusedCodes` | The authority itself has no rollover yet (valid for ten years) |
 | 0.7-05 | 주기 보고 | PASS | c62d396 cfba0e6 98f6e6f 8bb97fc | `TestReportsSpreadOut`, `TestDelay` | Spread checked on a simulated clock, not with a real fleet |

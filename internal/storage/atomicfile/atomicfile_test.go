@@ -1,12 +1,14 @@
 package atomicfile
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func onlyFile(t *testing.T, dir, name string) {
@@ -76,4 +78,57 @@ func TestCreateHasOneWinner(t *testing.T) {
 		t.Fatalf("winner %d, contents %q", winner, got)
 	}
 	onlyFile(t, dir, "out.json")
+}
+
+// On Windows an open reader blocks a rename, and a rename in progress blocks
+// readers. Neither may surface as an error.
+func TestReadersAndWritersDoNotDisturbEachOther(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	contents := bytes.Repeat([]byte("x"), 64<<10)
+	if err := Write(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				if got, err := Read(path); err != nil || len(got) != len(contents) {
+					t.Errorf("read %d bytes: %v", len(got), err)
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}()
+	}
+	for i := range 200 {
+		if err := Write(path, contents, 0o600); err != nil {
+			t.Errorf("write %d: %v", i, err)
+			break
+		}
+	}
+	close(done)
+	wg.Wait()
+}
+
+func TestRemoveWaitsForReader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := Write(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(100*time.Millisecond, func() { f.Close() })
+	if err := Remove(path); err != nil {
+		t.Fatal(err)
+	}
 }

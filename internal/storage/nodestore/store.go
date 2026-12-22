@@ -177,7 +177,7 @@ func (s *Store) read(ctx context.Context, name string, into any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(s.dir, name))
+	data, err := atomicfile.Read(filepath.Join(s.dir, name))
 	if err != nil {
 		return err
 	}

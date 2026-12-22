@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/storage/atomicfile"
 )
 
 const historyCapacity = 100
@@ -56,7 +57,7 @@ func (s *Store) Record(ctx context.Context, b model.WatchBatch) error {
 		return err
 	}
 	for i := historyCapacity; i < len(names); i++ {
-		if err := os.Remove(filepath.Join(dir, names[i])); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := atomicfile.Remove(filepath.Join(dir, names[i])); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -98,7 +99,7 @@ func (s *Store) Recent(ctx context.Context, limit int) ([]model.WatchBatch, erro
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		data, err := atomicfile.Read(filepath.Join(dir, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		} // pruned by another watcher

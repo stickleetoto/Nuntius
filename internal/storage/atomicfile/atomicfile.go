@@ -7,7 +7,46 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
+	"time"
 )
+
+// Read returns the contents of a state file that another process may be
+// replacing at the same moment.
+func Read(path string) ([]byte, error) {
+	var data []byte
+	err := retry(func() (err error) {
+		data, err = os.ReadFile(path)
+		return err
+	})
+	return data, err
+}
+
+// Remove deletes a state file that another process may be reading.
+func Remove(path string) error { return retry(func() error { return os.Remove(path) }) }
+
+func rename(from, to string) error { return retry(func() error { return os.Rename(from, to) }) }
+
+// Windows refuses to replace or delete a file while any process has it open,
+// and to open one that is being replaced. Such conflicts last milliseconds, but
+// look the same as missing permissions, so waiting is bounded.
+const retryFor = 1500 * time.Millisecond
+
+func retry(operation func() error) error {
+	deadline := time.Now().Add(retryFor)
+	for {
+		err := operation()
+		if err == nil || !inUse(err) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func inUse(err error) bool {
+	const accessDenied, sharingViolation = syscall.Errno(5), syscall.Errno(32)
+	return runtime.GOOS == "windows" && (errors.Is(err, accessDenied) || errors.Is(err, sharingViolation))
+}
 
 // Write replaces path only after data is complete and flushed. A crash leaves
 // either the previous file or the new one, never a truncated mix.
@@ -17,7 +56,7 @@ func Write(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	defer os.Remove(tmp)
-	if err := os.Rename(tmp, path); err != nil {
+	if err := rename(tmp, path); err != nil {
 		return err
 	}
 	return syncDir(filepath.Dir(path))
@@ -43,7 +82,7 @@ func Create(path string, data []byte, perm os.FileMode) error {
 		if _, statErr := os.Lstat(path); statErr == nil {
 			return &fs.PathError{Op: "create", Path: path, Err: fs.ErrExist}
 		}
-		if err := os.Rename(tmp, path); err != nil {
+		if err := rename(tmp, path); err != nil {
 			return err
 		}
 	}

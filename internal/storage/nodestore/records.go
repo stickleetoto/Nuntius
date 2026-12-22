@@ -77,7 +77,7 @@ func (r records) add(ctx context.Context, key recordKey, value any) (bool, error
 		if existing.id != key.id {
 			continue
 		}
-		stored, err := os.ReadFile(filepath.Join(r.dir, existing.name()))
+		stored, err := atomicfile.Read(filepath.Join(r.dir, existing.name()))
 		if err != nil {
 			return false, err
 		}
@@ -96,7 +96,7 @@ func (r records) add(ctx context.Context, key recordKey, value any) (bool, error
 		return false, err
 	}
 	for i := r.max - 1; i < len(keys); i++ {
-		if err := os.Remove(filepath.Join(r.dir, keys[i].name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := atomicfile.Remove(filepath.Join(r.dir, keys[i].name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return true, err
 		}
 	}
@@ -117,7 +117,7 @@ func load[T any](ctx context.Context, r records, limit int) ([]T, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		data, err := os.ReadFile(filepath.Join(r.dir, key.name()))
+		data, err := atomicfile.Read(filepath.Join(r.dir, key.name()))
 		if errors.Is(err, os.ErrNotExist) {
 			continue // removed by retention in another process
 		}

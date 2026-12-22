@@ -21,7 +21,7 @@ func call(t *testing.T, s *Server, name, arguments string) (map[string]any, erro
 
 func TestNodeTools(t *testing.T) {
 	ctx := context.Background()
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "private-root") // unlike "001", never part of a random ID or time
 	store := nodestore.New(root)
 	nodes := service.NodeService{Storage: store, Observations: store}
 	comparisons := service.ComparisonService{Nodes: nodes, Observations: store, Storage: store}

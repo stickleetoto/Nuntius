@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -79,14 +80,36 @@ func readSource(dir string, allowModified bool) (source, error) {
 		return s, err
 	}
 	s.date = time.Unix(epoch, 0).UTC()
-	changes, err := git("status", "--porcelain")
+	changes, err := git("status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return s, err
+	}
+	// Go compiles files that git ignores, and git status does not show them.
+	ignored, err := git("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+	if err != nil {
+		return s, err
+	}
+	for _, name := range strings.Split(ignored, "\x00") {
+		if compiled(name) {
+			changes += "\n!! " + name + " (ignored by git, but not by Go)"
+		}
 	}
 	if s.modified = changes != ""; s.modified && !allowModified {
 		return s, fmt.Errorf("the tree has uncommitted changes:\n%s", changes)
 	}
 	return s, nil
+}
+
+// compiled reports whether go build could use a file without being told.
+func compiled(name string) bool {
+	parts := strings.Split(name, "/")
+	for _, part := range parts[:len(parts)-1] {
+		if part == "testdata" || strings.HasPrefix(part, ".") || strings.HasPrefix(part, "_") {
+			return false
+		}
+	}
+	file := parts[len(parts)-1]
+	return slices.Contains([]string{".go", ".s", ".syso"}, path.Ext(file)) && !strings.HasSuffix(file, "_test.go") && !strings.HasPrefix(file, ".") && !strings.HasPrefix(file, "_")
 }
 
 // checkToolchain covers this program too, because its standard library
@@ -132,13 +155,13 @@ func (s source) flags() []string {
 }
 
 func (s source) compile(t target, dir string) ([]byte, error) {
-	path := filepath.Join(dir, t.os+"-"+t.arch)
-	command := exec.Command("go", append(append([]string{"build"}, s.flags()...), "-o", path, "./cmd/nuntius")...)
+	program := filepath.Join(dir, t.os+"-"+t.arch)
+	command := exec.Command("go", append(append([]string{"build"}, s.flags()...), "-o", program, "./cmd/nuntius")...)
 	command.Dir, command.Env = s.dir, buildEnvironment(t)
 	if output, err := command.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("build for %s: %w\n%s", t, err, output)
 	}
-	return os.ReadFile(path)
+	return os.ReadFile(program)
 }
 
 // build writes the archives, the component list, the provenance and the

@@ -156,6 +156,31 @@ func TestReadSource(t *testing.T) {
 	if _, err := readSource(dir, false); err == nil {
 		t.Fatal("accepted a modified tree")
 	}
+	git("add", "b")
+	git("commit", "-q", "--no-gpg-sign", "-m", "y")
+	// Results of earlier builds and notes do not matter, code does.
+	exclude := filepath.Join(dir, ".git", "info", "exclude")
+	if err := os.WriteFile(exclude, []byte("/dist/\nlocal*\n_*\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"dist/nuntius.zip", "local.txt", "local_test.go", "_old/a.go"} {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := readSource(dir, false); err != nil || s.modified {
+		t.Fatalf("harmless ignored files count as changes: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "local.go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readSource(dir, false); err == nil || !strings.Contains(err.Error(), "local.go") {
+		t.Fatalf("an ignored source file was not noticed: %v", err)
+	}
 	if s, err := readSource(dir, true); err != nil || !s.modified || !strings.Contains(strings.Join(s.flags(), " "), s.commit+"-modified") {
 		t.Fatalf("a modified build is not marked: %+v, %v", s, err)
 	}
@@ -370,6 +395,19 @@ func TestRPMPackages(t *testing.T) {
 	output, err := exec.Command("rpm", "-qp", "--qf", "[%{FILENAMES} %{FILEDIGESTS}\n]", filepath.Join(first, rpmName("0.9.0", "arm64"))).CombinedOutput()
 	if want := "/usr/bin/nuntius " + release.Sum([]byte("program for linux/arm64")); err != nil || !strings.Contains(string(output), want) {
 		t.Fatalf("%v, want %s in\n%s", err, want, output)
+	}
+}
+
+func TestVerifyNamesUnlistedFiles(t *testing.T) {
+	dir := fakeRelease(t)
+	if err := run([]string{"verify", "-dist", dir}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "nuntius_0.9.0-1_amd64.deb"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"verify", "-dist", dir}); err == nil || !strings.Contains(err.Error(), "nuntius_0.9.0-1_amd64.deb") {
+		t.Fatalf("an unlisted file passed: %v", err)
 	}
 }
 

@@ -173,6 +173,9 @@ func describe(dir, signers string) error {
 	if err := r.Verify(); err != nil {
 		return err
 	}
+	if err := r.Complete(); err != nil {
+		return err
+	}
 	fmt.Printf("nuntius %s, commit %s, %s, %d files match %s\n", r.Version, r.Commit, r.GoVersion, len(r.Sums), release.SumsFile)
 	if r.Modified {
 		fmt.Println("MODIFIED: built from a tree with uncommitted changes")

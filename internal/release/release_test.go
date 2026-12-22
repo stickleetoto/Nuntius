@@ -170,6 +170,11 @@ func TestSignRefusesModifiedTreeAndBadKey(t *testing.T) {
 		t.Fatal("a build from a modified tree was signed")
 	}
 	dir = writeRelease(t)
+	write(t, filepath.Join(dir, "forgotten.deb"), "x")
+	if err := Sign(dir, key); err == nil || !strings.Contains(err.Error(), "forgotten.deb") {
+		t.Fatalf("signed although the list misses a file: %v", err)
+	}
+	dir = writeRelease(t)
 	if err := Sign(dir, signers); err == nil {
 		t.Fatal("signed without a private key")
 	}

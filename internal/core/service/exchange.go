@@ -22,19 +22,29 @@ import (
 
 const (
 	MaxObservationBytes = 256 << 10
-	maxObservedLinks    = 256
-	maxObservedText     = 256
+	maxObservedItems    = 256 // per list
+	maxObservedText     = 256 // bytes
+	maxObservedServers  = 1000
 	// Clocks without time synchronization, as on a Raspberry Pi, drift by minutes.
 	maxClockLead = 10 * time.Minute
 )
 
-// EncodeObservation returns the exchange file contents.
+// EncodeObservation returns the exchange file contents. It reads them back, so
+// no writer can produce a file that DecodeObservation refuses.
 func EncodeObservation(o model.Observation) ([]byte, error) {
-	data, err := json.MarshalIndent(o, "", "  ")
+	data, err := marshalObservation(o)
 	if err != nil {
 		return nil, err
 	}
-	return append(data, '\n'), nil
+	if _, err := DecodeObservation(data); err != nil {
+		return nil, fmt.Errorf("no device could import this observation: %w", err)
+	}
+	return data, nil
+}
+
+func marshalObservation(o model.Observation) ([]byte, error) {
+	data, err := json.MarshalIndent(o, "", "  ")
+	return append(data, '\n'), err
 }
 
 // FieldError points at one problem using a JSON pointer such as /links/0/mtu.
@@ -114,6 +124,8 @@ func DecodeObservation(data []byte) (model.Observation, error) {
 	return o, nil
 }
 
+var tooManyItems = fmt.Sprintf("has more than %d entries", maxObservedItems)
+
 // checkTypes compares parsed JSON with the Go type it will be decoded into.
 // encoding/json reports wrong types without a list index and accepts keys in any
 // case, which would fill a field that the exact-name checks never saw.
@@ -150,6 +162,10 @@ func checkTypes(value any, want reflect.Type, pointer string, problems *Exchange
 		var items []any
 		items, ok = value.([]any)
 		expected = "an array"
+		if len(items) > maxObservedItems {
+			problems.add(pointer, tooManyItems)
+			return
+		}
 		for i, item := range items {
 			checkTypes(item, want.Elem(), fmt.Sprintf("%s/%d", pointer, i), problems)
 		}
@@ -209,9 +225,8 @@ func requireFields(value any, pointer string, fields fieldSet, problems *Exchang
 				problems.add(at, "must be an array")
 				continue
 			}
-			if len(items) > maxObservedLinks {
-				problems.add(at, fmt.Sprintf("has more than %d entries", maxObservedLinks))
-				continue
+			if len(items) > maxObservedItems {
+				continue // reported by checkTypes
 			}
 			for i, item := range items {
 				requireFields(item, fmt.Sprintf("%s/%d", at, i), fieldSet(want), problems)
@@ -256,7 +271,7 @@ func validateObservation(o *model.Observation, problems *ExchangeError) {
 	}
 	switch o.DNS.Status {
 	case model.DNSConfigured:
-		check(o.DNS.ServerCount > 0 && o.DNS.ServerCount <= 1000, "/dns/server_count", "is out of range")
+		check(o.DNS.ServerCount > 0 && o.DNS.ServerCount <= maxObservedServers, "/dns/server_count", "is out of range")
 	case model.DNSNone, model.DNSUnknown:
 		check(o.DNS.ServerCount == 0, "/dns/server_count", "must be 0 without configured servers")
 	default:
@@ -284,7 +299,6 @@ func validateExtended(e *model.ExtendedDetail, check func(bool, string, string))
 	text("/extended/hostname", e.Hostname)
 	list("/extended/default_gateways", e.Gateways)
 	list("/extended/dns_servers", e.DNSServers)
-	check(len(e.Links) <= maxObservedLinks, "/extended/links", "has too many entries")
 	for i, link := range e.Links {
 		at := fmt.Sprintf("/extended/links/%d", i)
 		check(refPattern.MatchString(link.Ref), at+"/ref", "is not a link reference")
@@ -298,12 +312,27 @@ func plainText(value string) bool {
 	if !utf8.ValidString(value) || len(value) > maxObservedText {
 		return false
 	}
-	for _, r := range value {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return false
+	return !strings.ContainsFunc(value, notPlain)
+}
+
+func notPlain(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
+
+// toPlainText returns the closest text that plainText accepts.
+func toPlainText(value string) string {
+	value = strings.Map(func(r rune) rune {
+		if notPlain(r) {
+			return '?'
 		}
+		return r
+	}, strings.ToValidUTF8(value, "?"))
+	if len(value) > maxObservedText {
+		cut := maxObservedText
+		for !utf8.RuneStart(value[cut]) {
+			cut--
+		}
+		value = value[:cut]
 	}
-	return true
+	return value
 }
 
 func position(data []byte, offset int64) (line, column int) {

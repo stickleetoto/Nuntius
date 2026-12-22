@@ -75,11 +75,17 @@ func BuildObservation(nodeID string, state model.NetworkState, facts LinkFacts, 
 	missing := func(field string, reason model.MissingReason) {
 		o.Missing = append(o.Missing, model.MissingField{Field: field, Reason: reason})
 	}
-	if len(state.Interfaces) > maxObservedLinks {
+	truncated := func(field string) {
+		entry := model.MissingField{Field: field, Reason: model.MissingTruncated}
+		if !slices.Contains(o.Missing, entry) {
+			o.Missing = append(o.Missing, entry)
+		}
+	}
+	if len(state.Interfaces) > maxObservedItems {
 		ipv4, _ := defaultInterface(state.Routes, "0.0.0.0/0", facts.EgressIPv4)
 		ipv6, _ := defaultInterface(state.Routes, "::/0", facts.EgressIPv6)
 		state.Interfaces = capInterfaces(state.Interfaces, ipv4, ipv6)
-		missing("links", model.MissingTruncated)
+		truncated("links")
 	}
 
 	refs := map[string]string{}
@@ -121,11 +127,15 @@ func BuildObservation(nodeID string, state model.NetworkState, facts LinkFacts, 
 	case len(servers) == 0:
 		o.DNS.Status = model.DNSNone
 	default:
-		o.DNS = model.ObservedDNS{Status: model.DNSConfigured, ServerCount: len(servers)}
+		o.DNS = model.ObservedDNS{Status: model.DNSConfigured, ServerCount: min(len(servers), maxObservedServers)}
+		if len(servers) > maxObservedServers {
+			truncated("dns.server_count")
+		}
 	}
 
 	if detail == model.DetailExtended {
 		o.Extended = extendedDetail(state, refs, servers)
+		fitDetail(&o, truncated)
 	}
 	return o
 }
@@ -133,20 +143,20 @@ func BuildObservation(nodeID string, state model.NetworkState, facts LinkFacts, 
 // capInterfaces keeps the first interfaces that fit in the exchange format and
 // always those used by a default route.
 func capInterfaces(all []model.NetworkInterface, keep ...string) []model.NetworkInterface {
-	room := maxObservedLinks
+	room := maxObservedItems
 	for _, iface := range all {
 		if slices.Contains(keep, iface.Name) {
 			room--
 		}
 	}
-	out := make([]model.NetworkInterface, 0, maxObservedLinks)
+	out := make([]model.NetworkInterface, 0, maxObservedItems)
 	for _, iface := range all {
 		kept := slices.Contains(keep, iface.Name)
 		if !kept && room > 0 {
 			kept = true
 			room--
 		}
-		if kept {
+		if kept && len(out) < maxObservedItems {
 			out = append(out, iface)
 		}
 	}
@@ -175,6 +185,56 @@ func extendedDetail(state model.NetworkState, refs map[string]string, servers []
 	}
 	sort.Strings(out.Gateways)
 	return out
+}
+
+// fitDetail shortens the optional detail to what readers accept. Everything
+// outside it is far smaller than the file limit.
+func fitDetail(o *model.Observation, truncated func(string)) {
+	e := o.Extended
+	text := func(field string, value *string) {
+		if !plainText(*value) {
+			*value = toPlainText(*value)
+			truncated(field)
+		}
+	}
+	list := func(field string, values *[]string, limit int) {
+		if len(*values) > limit {
+			*values = (*values)[:limit:limit]
+			truncated(field)
+		}
+		if len(*values) == 0 {
+			*values = nil
+		}
+		for i := range *values {
+			text(field, &(*values)[i])
+		}
+	}
+	addresses := func(limit int) func() {
+		return func() {
+			for i := range e.Links {
+				list("extended.links.addresses", &e.Links[i].Addresses, limit)
+			}
+		}
+	}
+	text("extended.hostname", &e.Hostname)
+	for i := range e.Links {
+		text("extended.links.name", &e.Links[i].Name)
+	}
+	addresses(maxObservedItems)()
+	list("extended.dns_servers", &e.DNSServers, maxObservedItems)
+	list("extended.default_gateways", &e.Gateways, maxObservedItems)
+
+	for _, reduce := range []func(){
+		addresses(64), addresses(16), addresses(4), addresses(0),
+		func() { e.Links = nil; truncated("extended.links") },
+		func() { list("extended.dns_servers", &e.DNSServers, 0) },
+		func() { list("extended.default_gateways", &e.Gateways, 0) },
+	} {
+		if data, err := marshalObservation(*o); err != nil || len(data) <= MaxObservationBytes {
+			return
+		}
+		reduce()
+	}
 }
 
 var macText = regexp.MustCompile(`(?i)[0-9a-f]{12,}|([0-9a-f]{1,2}:){5}[0-9a-f]{1,2}|([0-9a-f]{2}[._-]){5}[0-9a-f]{2}|([0-9a-f]{4}\.){2}[0-9a-f]{4}`)

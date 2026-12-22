@@ -182,13 +182,13 @@ func TestManyInterfacesStayImportable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(o.Links) != maxObservedLinks || routeLink(o, o.Routes.IPv6).MTU != 9000 || routeLink(o, o.Routes.IPv4).Kind != model.LinkVirtual {
+		if len(o.Links) != maxObservedItems || routeLink(o, o.Routes.IPv6).MTU != 9000 || routeLink(o, o.Routes.IPv4).Kind != model.LinkVirtual {
 			t.Fatal(len(o.Links), o.Routes)
 		}
 		if len(o.Missing) != 1 || o.Missing[0] != (model.MissingField{Field: "links", Reason: model.MissingTruncated}) {
 			t.Fatal(o.Missing)
 		}
-		if o.Extended != nil && (len(o.Extended.Links) != maxObservedLinks || o.Extended.Links[0].Name != "veth0" || o.Extended.Links[255].Name != "uplink") {
+		if o.Extended != nil && (len(o.Extended.Links) != maxObservedItems || o.Extended.Links[0].Name != "veth0" || o.Extended.Links[255].Name != "uplink") {
 			t.Fatal(len(o.Extended.Links))
 		}
 	}

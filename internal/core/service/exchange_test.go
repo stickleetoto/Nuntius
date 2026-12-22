@@ -191,7 +191,7 @@ func TestDecodeLocatesWrongTypes(t *testing.T) {
 
 func TestDecodeLimitsReportedProblems(t *testing.T) {
 	data, _ := encodedSample(t, model.DetailExtended)
-	many := make([]any, 60000)
+	many := make([]any, 250)
 	for i := range many {
 		many[i] = 1
 	}

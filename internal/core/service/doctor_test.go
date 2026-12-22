@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -98,5 +99,15 @@ func TestRouteWarningsAreFamilySpecific(t *testing.T) {
 	s.Routes = []model.Route{{Destination: "::/0"}}
 	if result := targetRouteCheck(s, []string{"2001:db8::1"}); result.Status != model.CheckPass {
 		t.Fatal(result)
+	}
+}
+
+func TestProxyEndpointOmitsSecrets(t *testing.T) {
+	proxy, err := url.Parse("http://user:password@[::1]:8080/path?token=secret#fragment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := proxyEndpoint(proxy); got != "http://[::1]:8080" {
+		t.Fatal(got)
 	}
 }

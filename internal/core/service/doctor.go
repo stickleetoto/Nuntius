@@ -199,7 +199,7 @@ func (s DoctorService) Diagnose(ctx context.Context, target string) (model.Diagn
 			details["redirects"] = redirects
 		}
 		if proxyURL, proxyErr := http.ProxyFromEnvironment(request); proxyErr == nil && proxyURL != nil {
-			details["proxy"] = proxyURL.String()
+			details["proxy"] = proxyEndpoint(proxyURL)
 		}
 		if !firstResponseByte.IsZero() {
 			details["ttfb_ms"] = firstResponseByte.Sub(stepStart).Milliseconds()
@@ -222,7 +222,7 @@ func (s DoctorService) Diagnose(ctx context.Context, target string) (model.Diagn
 			details["redirects"] = redirects
 		}
 		if proxyURL, proxyErr := http.ProxyFromEnvironment(request); proxyErr == nil && proxyURL != nil {
-			details["proxy"] = proxyURL.String()
+			details["proxy"] = proxyEndpoint(proxyURL)
 		}
 		if !firstResponseByte.IsZero() {
 			details["ttfb_ms"] = firstResponseByte.Sub(stepStart).Milliseconds()
@@ -506,4 +506,9 @@ func tlsVersionName(v uint16) string {
 	default:
 		return fmt.Sprintf("0x%04x", v)
 	}
+}
+
+// Keep credentials and query parameters out of the HTTP check's proxy field.
+func proxyEndpoint(proxy *url.URL) string {
+	return (&url.URL{Scheme: proxy.Scheme, Host: proxy.Host}).String()
 }

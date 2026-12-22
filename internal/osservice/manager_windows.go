@@ -225,12 +225,21 @@ func setEnvironment(service WindowsService) error {
 }
 
 // protectHome lets only administrators and the service account read device keys.
-// ProgramData would otherwise let every local user read them.
+// ProgramData would otherwise let every local user read them. It also lets
+// every user create folders, so an existing one gets a new owner.
 func protectHome(ctx context.Context, home, account string) error {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
+	if info, err := os.Lstat(home); err != nil {
+		return err
+	} else if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return fmt.Errorf("%s is a link, not a folder", home)
+	}
 	icacls := filepath.Join(os.Getenv("SystemRoot"), "System32", "icacls.exe")
+	if _, err := runCommand(ctx, icacls, home, "/setowner", "*S-1-5-32-544", "/T", "/C", "/Q"); err != nil {
+		return err
+	}
 	_, err := runCommand(ctx, icacls, home, "/inheritance:r",
 		"/grant:r", "*S-1-5-18:(OI)(CI)F", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "/grant:r", account+":(OI)(CI)M")
 	return err

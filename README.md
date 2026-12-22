@@ -26,6 +26,8 @@ nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
 nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
 nuntius history [--limit 10] [--json]
 nuntius node add|rename|group|list|observe|export|import|compare|comparisons
+nuntius hub init|hosts|code|serve|nodes|revoke|audit
+nuntius agent enroll|run|status
 nuntius mcp
 nuntius version
 ```
@@ -95,6 +97,23 @@ nuntius node compare desktop pi --save
 - An existing export file is kept unless you pass `--force`.
 
 The file format is described in [docs/protocol/observation-v1.md](docs/protocol/observation-v1.md). If you clone a disk or SD card, delete `node/identity.json` in the clone's Nuntius directory before registering it.
+
+## Collect reports on your own hub
+
+One computer runs the hub, the others send it basic observations. Nothing leaves your machines, and the hub cannot send commands to a device.
+
+```bash
+# on the hub
+nuntius hub init
+nuntius hub serve
+nuntius hub code laptop
+
+# on the device
+nuntius agent enroll <hub>
+nuntius agent run
+```
+
+The hub accepts connections from its own machine only until you add `--allow-remote`. See [how to run a hub](docs/deployment/hub.md) and [what is protected and what is not](docs/security/hub.md).
 
 ## Path examples
 
@@ -187,9 +206,10 @@ nuntius_watch_once
 nuntius_nodes
 nuntius_node_observation
 nuntius_node_comparisons
+nuntius_hub_nodes
 ```
 
-`nuntius_env` takes no arguments and always omits SSID/BSSID. `nuntius_history` accepts an optional integer `limit` and returns a `batches` array. Both tools are read-only. The three node tools read registered devices, their newest observation and saved comparisons. They accept a registered name or ID only, and leave out addresses and host names even if an imported file contains them. Only give trusted clients access to network data.
+`nuntius_env` takes no arguments and always omits SSID/BSSID. `nuntius_history` accepts an optional integer `limit` and returns a `batches` array. Both tools are read-only. The three node tools read registered devices, their newest observation and saved comparisons. They accept a registered name or ID only, and leave out addresses and host names even if an imported file contains them. `nuntius_hub_nodes` lists the devices of a hub on the same machine with their connection state. Only give trusted clients access to network data.
 
 Example generic MCP config:
 

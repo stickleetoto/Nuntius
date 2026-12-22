@@ -6,11 +6,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,7 +71,7 @@ func answer(w http.ResponseWriter, status int, body any) {
 }
 
 // confirm answers a report like a hub that stores everything.
-func confirm(w http.ResponseWriter, body []byte) int {
+func confirm(w http.ResponseWriter, body []byte) int32 {
 	var request hubapi.ReportRequest
 	json.Unmarshal(body, &request)
 	results := make([]hubapi.ReportResult, len(request.Observations))
@@ -77,7 +79,7 @@ func confirm(w http.ResponseWriter, body []byte) int {
 		results[i].Status = hubapi.Stored
 	}
 	answer(w, http.StatusOK, hubapi.ReportResponse{Protocol: hubapi.Protocol, Results: results})
-	return len(results)
+	return int32(len(results))
 }
 
 func TestOnlyExplicitRejectionsAreFinal(t *testing.T) {
@@ -125,14 +127,15 @@ func TestOnlyExplicitRejectionsAreFinal(t *testing.T) {
 
 // The hub refuses the whole request without saying which entry is wrong.
 func TestOneBadEntryDoesNotBlockTheOthers(t *testing.T) {
-	bad, confirmed := "", 0
+	bad := ""
+	var confirmed atomic.Int32
 	d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if strings.Contains(string(body), bad) {
 			answer(w, http.StatusBadRequest, hubapi.ErrorResponse{Protocol: hubapi.Protocol, Code: hubapi.CodeInvalid})
 			return
 		}
-		confirmed += confirm(w, body)
+		confirmed.Add(confirm(w, body))
 	})
 	for i := range 5 {
 		o, _ := d.capture(ctx)
@@ -147,7 +150,104 @@ func TestOneBadEntryDoesNotBlockTheOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, err := d.agent.Store.Status(ctx)
-	if err != nil || status.Queued != 0 || status.Rejected != 1 || confirmed != 5 {
-		t.Fatal(status, confirmed, err)
+	if err != nil || status.Queued != 0 || status.Rejected != 1 || confirmed.Load() != 5 {
+		t.Fatal(status, confirmed.Load(), err)
+	}
+}
+
+// simulate runs the agent on a clock that jumps over every wait. It returns
+// the times of all observations since the start.
+func (d *device) simulate(t *testing.T, interval, length time.Duration) []time.Duration {
+	t.Helper()
+	start := time.Now()
+	now, captures := start, []time.Duration{}
+	capture := d.agent.Capture
+	d.agent.Capture = func(ctx context.Context) (model.Observation, error) {
+		captures = append(captures, now.Sub(start))
+		return capture(ctx)
+	}
+	defer func() { d.agent.Capture = capture }()
+	d.agent.clock = func() time.Time { return now }
+	d.agent.sleep = func(_ context.Context, wait time.Duration) error {
+		if now = now.Add(wait); now.Sub(start) > length {
+			return context.Canceled
+		}
+		return nil
+	}
+	if err := d.agent.Run(ctx, interval); err != nil {
+		t.Fatal(err)
+	}
+	return captures
+}
+
+func TestReportsSpreadOut(t *testing.T) {
+	d := fakeHub(t, 24*time.Hour, nil)
+	d.agent.Capture = func(context.Context) (model.Observation, error) {
+		return model.Observation{}, errors.New("nothing to send")
+	}
+	const interval = 5 * time.Minute
+	starts, gaps := map[time.Duration]bool{}, map[time.Duration]bool{}
+	for range 30 {
+		times := d.simulate(t, interval, 2*interval)
+		if times[0] < 0 || times[0] > maxStartDelay {
+			t.Fatal("start", times[0])
+		}
+		gap := times[1] - times[0]
+		if gap < interval*9/10 || gap > interval*11/10 {
+			t.Fatal("gap", gap)
+		}
+		starts[times[0].Round(time.Second)], gaps[gap.Round(time.Second)] = true, true
+	}
+	if len(starts) < 10 || len(gaps) < 10 {
+		t.Fatal("no spread", starts, gaps)
+	}
+}
+
+func TestObservesWhileBacklogIsSent(t *testing.T) {
+	var d *device
+	var requests, confirmed, stale atomic.Int32
+	d = fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, r *http.Request) {
+		if saved, err := d.agent.Store.report(); requests.Add(1) > 1 && (err != nil || saved.LastSuccessAt == nil) {
+			stale.Add(1)
+		}
+		body, _ := io.ReadAll(r.Body)
+		confirmed.Add(confirm(w, body))
+	})
+	d.agent.pause = 10 * time.Second
+	for range 100 {
+		o, _ := d.capture(ctx)
+		if err := d.agent.Store.enqueue(ctx, o, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	captures := d.simulate(t, 30*time.Second, 90*time.Second)
+	if len(captures) < 2 || captures[1]-captures[0] > 33*time.Second {
+		t.Fatal("no observation while the backlog was sent", captures)
+	}
+	if stale.Load() != 0 {
+		t.Fatal("status was not saved between batches")
+	}
+	if n, err := d.agent.Store.Queued(); err != nil || n != 0 || int(confirmed.Load()) != 100+len(captures) {
+		t.Fatal(n, confirmed.Load(), err)
+	}
+}
+
+func TestStatusKeepsTheProblemDuringBackoff(t *testing.T) {
+	var requests atomic.Int32
+	d := fakeHub(t, 24*time.Hour, func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		answer(w, http.StatusServiceUnavailable, hubapi.ErrorResponse{Protocol: hubapi.Protocol, Code: hubapi.CodeUnavailable, Message: "busy"})
+	})
+	d.agent.retry = minRetry
+	captures := d.simulate(t, 30*time.Second, 20*time.Minute)
+	if n := int(requests.Load()); len(captures) < 30 || n < 4 || n > 12 {
+		t.Fatal(len(captures), "observations", n, "requests")
+	}
+	status, err := d.agent.Store.Status(ctx)
+	if err != nil || !strings.Contains(status.LastError, "busy") || status.Queued != len(captures) {
+		t.Fatal(status, err)
+	}
+	if strings.Contains(d.log.String(), "again") {
+		t.Fatal(d.log)
 	}
 }

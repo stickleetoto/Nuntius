@@ -17,6 +17,7 @@ import (
 
 	"nuntius/internal/agent"
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
 	"nuntius/internal/core/service"
 	"nuntius/internal/dnsprobe"
 	"nuntius/internal/hub"
@@ -64,7 +65,7 @@ func New(out, errOut io.Writer) (*App, error) {
 	nodeStore := nodestore.New(root)
 	checkStore := nodestore.NewChecks(root)
 	nodes := service.NodeService{Storage: nodeStore, Observations: nodeStore}
-	budget := service.Budget{Slots: checkStore}
+	budget := service.Budget{Slots: checkStore, Warn: func(err error) { fmt.Fprintln(terminalWriter{errOut}, "warning:", err) }}
 	path := service.PathService{Probe: platform.NewPathProbe(), Budget: budget}
 	return &App{
 		in:           os.Stdin,
@@ -970,19 +971,29 @@ MCP:
 `, version.Version)
 }
 
+// stopSignals includes the hangup of a closed terminal, so that running probes
+// end too. nohup and similar tools ignore it on purpose.
+func stopSignals() []os.Signal {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	return signals
+}
+
 func Main() int {
 	app, err := New(os.Stdout, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(terminalWriter{os.Stderr}, "error:", err)
 		return 1
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals()...)
 	defer stop()
 	if err := app.Run(ctx, os.Args[1:]); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return 130
 		}
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, port.ErrChecksBusy) {
 			fmt.Fprintln(os.Stderr, "error: command timed out")
 			return 1
 		}

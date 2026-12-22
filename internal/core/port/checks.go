@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"time"
 
@@ -15,6 +16,13 @@ type TraceStorage interface {
 	Traces(ctx context.Context, limit int) ([]model.SavedTrace, error)
 	RemoveTrace(ctx context.Context, id string) error
 }
+
+var (
+	// ErrChecksBusy means that every slot stayed taken until the time limit.
+	ErrChecksBusy = errors.New("too many checks are already running on this device")
+	// ErrNoSlots means that the slots cannot be used at all.
+	ErrNoSlots = errors.New("the number of concurrent checks is not limited, because the Nuntius directory is not writable")
+)
 
 // CheckSlots limits how many active measurements run at once on this device,
 // across all Nuntius processes.

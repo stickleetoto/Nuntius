@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"runtime"
 	"strings"
@@ -10,7 +11,10 @@ import (
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
+	"nuntius/internal/core/service"
 	"nuntius/internal/dnsprobe/dnstest"
+	"nuntius/internal/storage/nodestore"
 )
 
 type fixedHost string
@@ -165,4 +169,41 @@ func TestPingMethod(t *testing.T) {
 	if out := d.run(t, "ping", "--method=native", "127.0.0.1", "--count", "1", "--json"); !strings.Contains(out, `"method": "native"`) {
 		t.Fatal(out)
 	}
+}
+
+func TestFamilyOptionsReachEveryCommand(t *testing.T) {
+	d := newDevice(t, model.NetworkState{})
+	d.path.Probe = &scriptedProbe{}
+	for _, command := range []string{"ping", "trace", "path"} {
+		for option, address := range map[string]string{"-4": "::1", "-6": "127.0.0.1", "--family=ipv6": "127.0.0.1"} {
+			if err := d.fail(t, command, address, option); !errors.Is(err, service.ErrNoFamilyAddress) {
+				t.Errorf("%s %s %s: %v", command, address, option, err)
+			}
+		}
+	}
+}
+
+// Four holders fill the slots that every Nuntius process of this directory
+// shares, so the program itself has to wait.
+func TestProgramWaitsForASlot(t *testing.T) {
+	d := newDevice(t, model.NetworkState{})
+	d.path.Probe = &scriptedProbe{}
+	slots := nodestore.NewChecks(d.root)
+	var release func()
+	for range 4 {
+		next, err := slots.AcquireSlot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if release == nil {
+			release = next
+		} else {
+			defer next()
+		}
+	}
+	if err := d.fail(t, "ping", "127.0.0.1", "--timeout", "100ms"); !errors.Is(err, port.ErrChecksBusy) {
+		t.Fatal(err)
+	}
+	release()
+	d.run(t, "ping", "127.0.0.1")
 }

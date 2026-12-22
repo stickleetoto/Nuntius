@@ -128,6 +128,9 @@ func (r *profileRun) check(ctx context.Context, check string) model.ProfileCheck
 		if err != nil {
 			return fail(model.CheckFail, model.ReasonProbeFailed)
 		}
+		if result.Incomplete {
+			return fail(model.CheckSkipped, model.ReasonTimeLimit)
+		}
 		if reason, status := judgeDNS(result); reason != "" {
 			return fail(status, reason)
 		}
@@ -137,6 +140,9 @@ func (r *profileRun) check(ctx context.Context, check string) model.ProfileCheck
 	if !r.address.IsValid() && r.failure == "" {
 		address, err := ResolveAddress(ctx, r.service.Path.Resolver, r.target.Host, r.target.Family)
 		switch {
+		case err == nil && !singleHost(address):
+			// A name must not lead where a literal address is refused.
+			r.failure = model.ReasonBadAddress
 		case err == nil:
 			r.address = address
 		case ctx.Err() != nil:
@@ -208,10 +214,16 @@ func typesOf(family model.AddressFamily) []model.DNSRecordType {
 // judgeDNS compares outcomes only. Different addresses are normal for services
 // that answer by location.
 func judgeDNS(result model.DNSComparison) (string, model.CheckStatus) {
-	answered, varies := false, false
+	answered, varies, failed := false, false, false
 	for _, resolver := range result.Resolvers {
 		for i, answer := range resolver.Answers {
-			answered = answered || answer.Outcome == model.DNSAnswered
+			switch answer.Outcome {
+			case model.DNSAnswered:
+				answered = true
+			case model.DNSEmpty, model.DNSNoName:
+			default:
+				failed = true
+			}
 			if first := result.Resolvers[0].Answers; i < len(first) && first[i].Outcome != answer.Outcome {
 				varies = true
 			}
@@ -222,6 +234,8 @@ func judgeDNS(result model.DNSComparison) (string, model.CheckStatus) {
 		return model.ReasonNoAnswer, model.CheckFail
 	case varies:
 		return model.ReasonResolversVary, model.CheckDegraded
+	case failed:
+		return model.ReasonPartialAnswer, model.CheckDegraded
 	}
 	return "", model.CheckPass
 }

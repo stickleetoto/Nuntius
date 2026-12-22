@@ -15,8 +15,11 @@
 
 ### Changed
 
-- At most four measurements run at the same time per device. `ping`, `trace` and `path` therefore need a writable Nuntius directory.
-- `ping` and `trace` fail for a host name that does not resolve. Before, all samples were reported as lost.
+- At most four measurements run at the same time per device. With a read-only Nuntius directory, `ping`, `trace` and `path` warn and run without this limit.
+- `ping`, `trace` and `path` fail for a host name that does not resolve. Before, all samples were reported as lost.
+- `loss_percent` is `null` when no ping output was understood. It was 0 or 100.
+- The `error` texts of ping samples name the cause.
+- A registered name that resolves to a multicast, broadcast or unspecified address is not measured.
 - Human `ping` output shows jitter on its own line with its sample count.
 
 ### Fixed
@@ -26,6 +29,8 @@
 - `<1ms`, a true 0 ms and a missing reply are no longer mixed up. New fields: `status`, `rtt_below_ms`, `responder`.
 - Ping and traceroute output is read by structure, so other system languages work.
 - A probe that a timeout or Ctrl+C interrupted is no longer counted as loss. The result is marked `incomplete`.
+- MCP `notifications/cancelled` stops the running or waiting request. Closing the input still lets piped requests finish.
+- Closing the terminal (SIGHUP) stops running probes.
 - Stopping a measurement also ends the child processes of the system commands.
 
 ### Compatibility

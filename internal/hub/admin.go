@@ -26,6 +26,9 @@ const (
 	DefaultCodeLifetime = 10 * time.Minute
 	MaxCodeLifetime     = 24 * time.Hour
 	DefaultCertDays     = 90
+	// MinCertDays leaves two attempts to renew, in the last third of the
+	// lifetime, to a device with the longest interval.
+	MinCertDays = 7
 
 	// keptCodes limits how many finished codes stay for reference, maxCodes how
 	// many others may exist at a time.

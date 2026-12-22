@@ -65,6 +65,9 @@ func TestHubAndAgentCommands(t *testing.T) {
 	if err := hubSide.fail(t, "hub", "serve"); !strings.Contains(err.Error(), "hub init") {
 		t.Fatal(err)
 	}
+	if err := hubSide.fail(t, "hub", "init", "--certificate-days", "6"); !strings.Contains(err.Error(), "between 7 and") {
+		t.Fatal(err)
+	}
 	hubSide.run(t, "hub", "init")
 	if err := hubSide.fail(t, "hub", "serve", "--listen", "0.0.0.0:0"); !strings.Contains(err.Error(), "--allow-remote") {
 		t.Fatal(err)

@@ -11,6 +11,8 @@ nuntius hub serve
 
 The hub now listens on `127.0.0.1` only. Stop it with Ctrl+C.
 
+Device certificates last 90 days and renew by themselves. Choose between 7 and 825 days with `hub init --certificate-days`. A device that stays off for longer than a third of that time may need a new code.
+
 ## Accept other devices
 
 Set the name or address that devices will use, then allow remote connections. An address from Tailscale or another VPN is the safest choice, because the ports are then not reachable from the rest of the network.

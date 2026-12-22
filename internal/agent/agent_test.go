@@ -324,6 +324,27 @@ func TestRenewsBeforeExpiry(t *testing.T) {
 	}
 }
 
+// The shortest certificate with the longest interval, always at its upper end.
+func TestShortCertificateOutlivesLongInterval(t *testing.T) {
+	h := startHub(t, hub.MinCertDays)
+	d := h.device("pi")
+	d.agent.Now = func() time.Time { return time.Now().Add(time.Duration(h.skew.Load())) }
+	const step = hubapi.MaxInterval * 11 / 10
+	for i := range 20 {
+		h.skew.Store(int64(i) * int64(step))
+		if err := d.agent.Once(ctx, hubapi.MaxInterval); err != nil {
+			t.Fatal(i, err)
+		}
+		status, err := d.agent.Store.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left := status.CertificateNotAfter.Sub(d.agent.Now()); left < 2*step {
+			t.Fatal(i, "one missed report would end the enrollment", left)
+		}
+	}
+}
+
 func TestRunningAgentAdoptsNewEnrollment(t *testing.T) {
 	h := startHub(t, 90)
 	d := h.device("pi")

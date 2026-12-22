@@ -99,3 +99,35 @@ func TestCheckSlotsAreShared(t *testing.T) {
 	}
 	again()
 }
+
+func TestTargetsAndResolversSurviveRestart(t *testing.T) {
+	root := t.TempDir()
+	targets := service.TargetService{Storage: NewChecks(root)}
+	if _, err := targets.Add(ctx, model.TargetProfile{Name: "web", Host: "service.example", Checks: []string{"tcp:443"}, Family: model.IPv6}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (service.DNSService{Storage: NewChecks(root)}).Approve(ctx, "192.0.2.53"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := service.TargetService{Storage: NewChecks(root)}.Get(ctx, "WEB")
+	if err != nil || got.Host != "service.example" || got.Family != model.IPv6 || got.AddedAt.IsZero() {
+		t.Fatalf("%v %+v", err, got)
+	}
+	resolvers, err := NewChecks(root).Resolvers(ctx)
+	if err != nil || len(resolvers) != 1 || resolvers[0].Address != "192.0.2.53" {
+		t.Fatalf("%v %+v", err, resolvers)
+	}
+	// A damaged file is reported, not replaced.
+	path := filepath.Join(root, "checks", "targets.json")
+	for _, content := range []string{"{", `{"schema_version":2,"items":[]}`} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := targets.Add(ctx, model.TargetProfile{Name: "b", Host: "b.example", Checks: []string{"ping"}}); err == nil {
+			t.Errorf("%q was overwritten", content)
+		}
+		if data, _ := os.ReadFile(path); string(data) != content {
+			t.Errorf("file changed to %q", data)
+		}
+	}
+}

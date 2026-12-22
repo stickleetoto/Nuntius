@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -100,4 +101,53 @@ func (c *Checks) AcquireSlot(ctx context.Context) (func(), error) {
 	default:
 		return nil, fmt.Errorf("cannot reserve a check slot, set NUNTIUS_HOME to a writable directory: %w", err)
 	}
+}
+
+func (c *Checks) Targets(ctx context.Context) ([]model.TargetProfile, error) {
+	return readList[model.TargetProfile](ctx, c, "targets.json")
+}
+
+func (c *Checks) UpdateTargets(ctx context.Context, edit func([]model.TargetProfile) ([]model.TargetProfile, error)) error {
+	return updateList(ctx, c, "targets.json", edit)
+}
+
+func (c *Checks) Resolvers(ctx context.Context) ([]model.ApprovedResolver, error) {
+	return readList[model.ApprovedResolver](ctx, c, "resolvers.json")
+}
+
+func (c *Checks) UpdateResolvers(ctx context.Context, edit func([]model.ApprovedResolver) ([]model.ApprovedResolver, error)) error {
+	return updateList(ctx, c, "resolvers.json", edit)
+}
+
+type list[T any] struct {
+	Version int `json:"schema_version"`
+	Items   []T `json:"items"`
+}
+
+func readList[T any](ctx context.Context, c *Checks, name string) ([]T, error) {
+	var stored list[T]
+	err := c.files.read(ctx, name, &stored)
+	if errors.Is(err, os.ErrNotExist) {
+		return []T{}, nil
+	}
+	if err == nil && stored.Version != schemaVersion {
+		err = c.files.damaged(name)
+	}
+	return stored.Items, err
+}
+
+func updateList[T any](ctx context.Context, c *Checks, name string, edit func([]T) ([]T, error)) error {
+	release, err := c.files.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	items, err := readList[T](ctx, c, name)
+	if err != nil {
+		return err
+	}
+	if items, err = edit(items); err != nil {
+		return err
+	}
+	return c.files.write(name, list[T]{Version: schemaVersion, Items: items})
 }

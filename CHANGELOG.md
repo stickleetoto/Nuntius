@@ -15,7 +15,7 @@
 
 ### Changed
 
-- At most four measurements run at the same time per device. With a read-only Nuntius directory, `ping`, `trace` and `path` warn and run without this limit.
+- At most four measurements run at the same time per device. With a read-only Nuntius directory, measurements warn and run without this limit.
 - `ping`, `trace` and `path` fail for a host name that does not resolve. Before, all samples were reported as lost.
 - `loss_percent` is `null` when no ping output was understood. It was 0 or 100.
 - The `error` texts of ping samples name the cause.

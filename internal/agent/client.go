@@ -152,10 +152,10 @@ type EnrollOptions struct {
 }
 
 // Enroll exchanges a one-time code for a certificate. The private key never
-// leaves the device.
+// leaves the device. After a lost answer the same code works again.
 func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Credentials, error) {
 	none := Credentials{}
-	_, fingerprint, err := hubapi.ParseCode(o.Code)
+	secret, fingerprint, err := hubapi.ParseCode(o.Code)
 	if err != nil {
 		return none, err
 	}
@@ -178,7 +178,7 @@ func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Cre
 			return none, err
 		}
 	}
-	key, err := pki.NewKey()
+	key, err := s.enrollmentKey(ctx, secret)
 	if err != nil {
 		return none, err
 	}
@@ -192,6 +192,9 @@ func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Cre
 	if err := call(ctx, client, address, hubapi.PathEnroll, hubapi.EnrollRequest{
 		Protocol: hubapi.Protocol, Code: o.Code, NodeID: nodeID, OS: runtime.GOOS, Arch: runtime.GOARCH, ToolVersion: o.Version, Request: csr,
 	}, &answer); err != nil {
+		if !errors.As(err, new(*HubError)) {
+			err = fmt.Errorf("%w (you can enter the same code again until it expires)", err)
+		}
 		return none, err
 	}
 	if report == "" {
@@ -211,18 +214,9 @@ func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Cre
 	if next.Identity, err = checkedIdentity(key, answer.Certificate, authority, nodeID); err != nil {
 		return none, err
 	}
-	if previous, err := old.authority(); old.Authority != "" && (err != nil || pki.Fingerprint(previous) != fingerprint) {
-		// Waiting observations were collected for the other hub.
-		if err := s.reset(ctx); err != nil {
-			return none, err
-		}
-	}
-	release, err := s.lock(ctx)
-	if err != nil {
-		return none, err
-	}
-	defer release()
-	return next, s.write("credentials.json", next)
+	previous, err := old.authority()
+	otherHub := old.Authority != "" && (err != nil || pki.Fingerprint(previous) != fingerprint)
+	return next, s.adopt(ctx, next, otherHub)
 }
 
 // checkedIdentity makes sure that a new certificate works before it replaces

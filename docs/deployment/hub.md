@@ -65,6 +65,10 @@ nuntius agent enroll 192.0.2.10 --replace     # on the device
 
 A revocation also cancels unused codes made for the device before. `agent run` ends with exit code 78 after a revocation. Service managers should not restart it then.
 
+Without a revocation the old certificate works until the device first uses the new one. Revoke a lost or stolen device before you make a code for its replacement.
+
+If `agent enroll` ends without an answer from the hub, run it again with the same code. The hub recognizes the device.
+
 ## Back up
 
 Copy the `hub` folder below the Nuntius directory while the hub is stopped. It contains `authority.pem`, the private key of the hub. Whoever has it can pretend to be your hub.

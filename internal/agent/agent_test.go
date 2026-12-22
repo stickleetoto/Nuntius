@@ -55,7 +55,7 @@ func startHub(t *testing.T, certificateDays int) *testHub {
 	return h
 }
 
-// link forwards connections to the hub and can fail in two ways.
+// link forwards connections to the hub and can fail in several ways.
 type link struct {
 	listener net.Listener
 	target   string
@@ -63,6 +63,8 @@ type link struct {
 	// loseAnswers forwards requests but drops everything the hub sends after
 	// the handshake.
 	loseAnswers atomic.Bool
+	// delay holds back everything the hub sends.
+	delay atomic.Int64
 
 	mu    sync.Mutex
 	conns []net.Conn
@@ -114,6 +116,7 @@ func (l *link) answers(device, hubSide net.Conn) {
 			return
 		}
 		total += n
+		time.Sleep(time.Duration(l.delay.Load()))
 		if _, err := device.Write(buffer[:n]); err != nil {
 			return
 		}
@@ -333,6 +336,108 @@ func TestRunningAgentAdoptsNewEnrollment(t *testing.T) {
 	}
 	if h.count(d) != 2 {
 		t.Fatal(h.count(d))
+	}
+}
+
+func TestLostEnrollmentAnswer(t *testing.T) {
+	h := startHub(t, 90)
+	l := newLink(t, h.enroll)
+	code, _, err := h.admin.CreateCode(ctx, hub.CodeOptions{Alias: "pi", Lifetime: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, id := NewStore(t.TempDir()), service.NewID("node")
+	o := EnrollOptions{Hub: l.listener.Addr().String(), Code: code}
+	l.loseAnswers.Store(true)
+	if _, err := s.Enroll(ctx, id, o); err == nil || !strings.Contains(err.Error(), "same code again") {
+		t.Fatal(err)
+	}
+	l.loseAnswers.Store(false)
+	if _, err := s.Enroll(ctx, id, o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.path("enrolling.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the key was left behind", err)
+	}
+	if state, err := h.store.State(ctx); err != nil || len(state.Nodes) != 1 {
+		t.Fatal(state.Nodes, err)
+	}
+}
+
+func TestLostAnswerWhileReplacingKeepsTheDeviceWorking(t *testing.T) {
+	h := startHub(t, 90)
+	d := h.device("pi")
+	l := newLink(t, h.enroll)
+	code, _, err := h.admin.CreateCode(ctx, hub.CodeOptions{Node: "pi", Lifetime: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := EnrollOptions{Hub: l.listener.Addr().String(), Code: code, ReportAddress: d.link.listener.Addr().String(), Replace: true}
+	l.loseAnswers.Store(true)
+	if _, err := d.agent.Store.Enroll(ctx, d.id, o); err == nil {
+		t.Fatal("answer was not lost")
+	}
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal("old certificate: ", err)
+	}
+	l.loseAnswers.Store(false)
+	if _, err := d.agent.Store.Enroll(ctx, d.id, o); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.agent.Once(ctx); err != nil {
+		t.Fatal("new certificate: ", err)
+	}
+}
+
+// A full or read-only disk must be noticed before the hub uses the code.
+func TestEnrollmentNeedsWritableStorage(t *testing.T) {
+	h := startHub(t, 90)
+	code, _, err := h.admin.CreateCode(ctx, hub.CodeOptions{Lifetime: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(t.TempDir())
+	if err := os.MkdirAll(s.path("enrolling.json/x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Enroll(ctx, service.NewID("node"), EnrollOptions{Hub: h.enroll, Code: code}); err == nil {
+		t.Fatal("key was not stored")
+	}
+	if state, err := h.store.State(ctx); err != nil || state.Codes[0].UsedAt != nil {
+		t.Fatal("the code was used", err)
+	}
+}
+
+// A running agent reports with the old certificate while the answer travels.
+func TestEnrollmentInTransitDoesNotStopTheAgent(t *testing.T) {
+	h := startHub(t, 90)
+	d := h.device("pi")
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- d.agent.Run(run, 10*time.Millisecond) }()
+	waitFor(t, "first report", func() bool { return h.count(d) > 0 })
+	l := newLink(t, h.enroll)
+	l.delay.Store(int64(150 * time.Millisecond))
+	code, _, err := h.admin.CreateCode(ctx, hub.CodeOptions{Node: "pi", Lifetime: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.agent.Store.Enroll(ctx, d.id, EnrollOptions{Hub: l.listener.Addr().String(), Code: code, ReportAddress: d.link.listener.Addr().String(), Replace: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "use of the new certificate", func() bool {
+		select {
+		case err := <-done:
+			t.Fatal("agent stopped: ", err)
+		default:
+		}
+		state, _ := h.store.State(ctx)
+		return len(state.Nodes) == 1 && len(state.Nodes[0].Certificates) == 1
+	})
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 

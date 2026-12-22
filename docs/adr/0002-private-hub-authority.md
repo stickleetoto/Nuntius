@@ -12,7 +12,7 @@ Devices report to a hub that the user runs, often in a home network without a pu
 - A one-time code carries 160 random bits and the SHA-256 fingerprint of the authority. The device checks the fingerprint during the TLS handshake, before it sends the code. An impostor hub learns nothing. The hub stores a digest of the code only.
 - Reports and enrollment use separate ports. The report port refuses every connection without a certificate from this hub, before any HTTP parsing. The enrollment port can be closed with `--no-enroll`.
 - Every request also checks the device registry. Revocation therefore works at once, including on open connections, without revocation lists.
-- Device certificates last 90 days by default and renew at two thirds of their lifetime with a new key. The hub keeps the previous certificate valid until the new one is used, so a lost response cannot lock a device out.
+- Device certificates last 90 days by default and renew at two thirds of their lifetime with a new key. The hub keeps the previous certificate valid until the new one is used, so a lost response cannot lock a device out. The same holds for a new enrollment of a known device, and a used code can be repeated with the same key until it expires.
 - Only devices open connections. No message type asks a device to do anything.
 - The hub listens on loopback by default. Any other address needs `--allow-remote` and a host name or address in the hub certificate.
 

@@ -193,6 +193,11 @@ func pruneCodes(codes []model.EnrollmentCode, now time.Time) (kept []model.Enrol
 		}
 	}
 	extra := len(codes) - valid - keptCodes
+	for i := range codes {
+		if finished(codes[i]) {
+			codes[i].Certificate = nil
+		}
+	}
 	kept = slices.DeleteFunc(codes, func(c model.EnrollmentCode) bool {
 		if extra <= 0 || !finished(c) {
 			return false

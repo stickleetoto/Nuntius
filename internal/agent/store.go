@@ -4,8 +4,11 @@ package agent
 import (
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -231,13 +234,65 @@ func (s *Store) report() (Report, error) {
 	return r, err
 }
 
-// reset forgets everything that belonged to a previous hub.
-func (s *Store) reset(ctx context.Context) error {
+// attempt is an enrollment without an answer yet. The hub accepts a used code
+// again from the same key only, so the key must survive a lost answer.
+type attempt struct {
+	Code string `json:"code_sha256"`
+	Key  []byte `json:"key_pkcs8"`
+}
+
+// enrollmentKey returns the key for a code and stores it before first use. That
+// also proves that the device can store the certificate later.
+func (s *Store) enrollmentKey(ctx context.Context, secret string) (*ecdsa.PrivateKey, error) {
+	release, err := s.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	sum := sha256.Sum256([]byte(secret))
+	digest := hex.EncodeToString(sum[:])
+	var a attempt
+	if _, err := s.read("enrolling.json", &a); err == nil && a.Code == digest {
+		if key, err := x509.ParsePKCS8PrivateKey(a.Key); err == nil {
+			if key, ok := key.(*ecdsa.PrivateKey); ok {
+				return key, nil
+			}
+		}
+	}
+	key, err := pki.NewKey()
+	if err != nil {
+		return nil, err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	return key, s.write("enrolling.json", attempt{Code: digest, Key: der})
+}
+
+// adopt switches to a new enrollment. Observations for another hub go first, so
+// a crash in between cannot send them to the new one.
+func (s *Store) adopt(ctx context.Context, next Credentials, otherHub bool) error {
 	release, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
+	if otherHub {
+		if err := s.reset(); err != nil {
+			return err
+		}
+	}
+	if err := s.write("credentials.json", next); err != nil {
+		return err
+	}
+	_ = atomicfile.Remove(s.path("enrolling.json")) // replaced by the next attempt otherwise
+	return nil
+}
+
+// reset forgets everything that belonged to a previous hub. The caller holds
+// the lock.
+func (s *Store) reset() error {
 	keys, err := s.queue().Keys()
 	if err != nil {
 		return err
@@ -248,7 +303,7 @@ func (s *Store) reset(ctx context.Context) error {
 		}
 	}
 	for _, name := range []string{"dropped.json", "status.json"} {
-		if err := os.Remove(s.path(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := atomicfile.Remove(s.path(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

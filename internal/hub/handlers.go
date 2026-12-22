@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -172,8 +173,17 @@ func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 			return errRevokedMeanwhile
 		}
 		// The device may lose this response, so its current certificate stays
-		// valid until the new one is used. An unused earlier renewal is dropped.
-		node.Certificates = []model.IssuedCertificate{node.Certificates[i], issued(certificate, s.now())}
+		// valid until the new one is used. An unused earlier renewal is dropped,
+		// but not an enrollment whose answer may still be on its way.
+		renewed := issued(certificate, s.now())
+		renewed.Renewal = true
+		kept := []model.IssuedCertificate{node.Certificates[i], renewed}
+		for _, c := range node.Certificates[i+1:] {
+			if !c.Renewal && c.NotAfter.After(s.now()) {
+				kept = append(kept, c)
+			}
+		}
+		node.Certificates = kept
 		return nil
 	})
 	if errors.Is(err, errRevokedMeanwhile) {
@@ -241,11 +251,16 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if code.UsedAt != nil {
+			entry.Reason = "repeated"
+			node, certificate, err = repeat(state, code, certificate)
+			return err
+		}
 		if node, err = admit(state, code, request, issued(certificate, s.now()), s.now()); err != nil {
 			return err
 		}
 		used := s.now()
-		code.UsedAt = &used
+		code.UsedAt, code.Certificate = &used, certificate.Raw
 		return nil
 	})
 	var refused refusal
@@ -270,14 +285,16 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// findCode answers unknown, used, cancelled and expired codes with the same message. Only
-// the audit trail tells them apart. Looking up a digest leaks no timing about
-// the secret, which has 160 random bits.
+// Devices get the same message for every unusable code. Only the audit trail
+// tells the reasons apart.
+const codeMessage = "the enrollment code is not valid; it may have expired or been used"
+
+// findCode returns a code that has not expired, including a used one. Looking up
+// a digest leaks no timing about the secret, which has 160 random bits.
 func findCode(codes []model.EnrollmentCode, text string, now time.Time) (*model.EnrollmentCode, error) {
-	const message = "the enrollment code is not valid; it may have expired or been used"
 	secret, _, err := hubapi.ParseCode(text)
 	if err != nil {
-		return nil, refusal{"unknown_code", message}
+		return nil, refusal{"unknown_code", codeMessage}
 	}
 	digest := codeDigest(secret)
 	for i := range codes {
@@ -287,18 +304,42 @@ func findCode(codes []model.EnrollmentCode, text string, now time.Time) (*model.
 		}
 		switch {
 		case code.CancelledAt != nil:
-			return code, refusal{"cancelled_code", message}
-		case code.UsedAt != nil:
-			return code, refusal{"used_code", message}
+			return code, refusal{"cancelled_code", codeMessage}
 		case !now.Before(code.ExpiresAt) || now.Before(code.CreatedAt.Add(-time.Minute)):
-			return code, refusal{"expired_code", message}
+			if code.UsedAt != nil {
+				return code, refusal{"used_code", codeMessage}
+			}
+			return code, refusal{"expired_code", codeMessage}
 		}
 		return code, nil
 	}
-	return nil, refusal{"unknown_code", message}
+	return nil, refusal{"unknown_code", codeMessage}
 }
 
-// admit adds a device, or replaces the certificates of the one the code names.
+// repeat returns the certificate of an earlier use of code to a device that did
+// not get the answer. The request proves that it holds the same private key, so
+// a code stays worthless for anyone else.
+func repeat(state *hubstore.State, code *model.EnrollmentCode, request *x509.Certificate) (model.HubNode, *x509.Certificate, error) {
+	used := refusal{"used_code", codeMessage}
+	certificate, err := x509.ParseCertificate(code.Certificate)
+	if err != nil {
+		return model.HubNode{}, nil, used
+	}
+	id, _ := pki.NodeID(certificate)
+	from, _ := pki.NodeID(request)
+	if id != from || !certificate.PublicKey.(*ecdsa.PublicKey).Equal(request.PublicKey) {
+		return model.HubNode{}, nil, used
+	}
+	node, err := FindNode(state.Nodes, id)
+	// A revocation or a newer certificate has ended this one.
+	if err != nil || !slices.ContainsFunc(node.Certificates, func(c model.IssuedCertificate) bool { return c.Serial == pki.Serial(certificate) }) {
+		return model.HubNode{}, nil, used
+	}
+	return *node, certificate, nil
+}
+
+// admit adds a device, or gives the one that the code names another certificate.
+// The device may lose the answer, so its previous one works until then.
 func admit(state *hubstore.State, code *model.EnrollmentCode, request hubapi.EnrollRequest, certificate model.IssuedCertificate, now time.Time) (model.HubNode, error) {
 	existing, _ := FindNode(state.Nodes, request.NodeID)
 	if code.NodeID != "" {
@@ -307,7 +348,7 @@ func admit(state *hubstore.State, code *model.EnrollmentCode, request hubapi.Enr
 		}
 		existing.State, existing.RevokedAt = model.HubNodeActive, nil
 		existing.OS, existing.Arch = request.OS, request.Arch
-		existing.Certificates = []model.IssuedCertificate{certificate}
+		existing.Certificates = append(existing.Certificates, certificate)
 		return *existing, nil
 	}
 	if existing != nil {

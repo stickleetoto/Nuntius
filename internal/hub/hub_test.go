@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -59,6 +60,7 @@ func startHub(t *testing.T, limits Limits) *testHub {
 
 type testDevice struct {
 	id     string
+	serial string
 	client *http.Client
 }
 
@@ -106,6 +108,11 @@ func (h *testHub) code(o CodeOptions) string {
 func (h *testHub) enroll(code, id string) (*testDevice, int, string) {
 	h.t.Helper()
 	key, _ := pki.NewKey()
+	return h.enrollKey(code, id, key)
+}
+
+func (h *testHub) enrollKey(code, id string, key *ecdsa.PrivateKey) (*testDevice, int, string) {
+	h.t.Helper()
 	request, _ := pki.NewRequest(key)
 	_, fingerprint, err := hubapi.ParseCode(code)
 	if err != nil {
@@ -119,10 +126,10 @@ func (h *testHub) enroll(code, id string) (*testDevice, int, string) {
 	if status != http.StatusOK {
 		return nil, status, failure
 	}
-	return &testDevice{id: id, client: h.client(response.Certificate, key)}, status, ""
+	return h.device(id, response.Certificate, key), status, ""
 }
 
-func (h *testHub) client(certificate string, key any) *http.Client {
+func (h *testHub) device(id, certificate string, key any) *testDevice {
 	h.t.Helper()
 	chain, err := pki.DecodeCertificates([]byte(certificate))
 	if err != nil {
@@ -132,7 +139,19 @@ func (h *testHub) client(certificate string, key any) *http.Client {
 	c := client(&tls.Config{RootCAs: authority.Pool(), ServerName: "localhost", MinVersion: tls.VersionTLS13,
 		Certificates: []tls.Certificate{{Certificate: [][]byte{chain[0].Raw}, PrivateKey: key}}})
 	h.t.Cleanup(c.CloseIdleConnections)
-	return c
+	return &testDevice{id: id, serial: pki.Serial(chain[0]), client: c}
+}
+
+func (h *testHub) renew(d *testDevice) *testDevice {
+	h.t.Helper()
+	key, _ := pki.NewKey()
+	request, _ := pki.NewRequest(key)
+	var response hubapi.RenewResponse
+	if status, code := post(h.t, d.client, "https://"+h.server.ReportAddr().String()+hubapi.PathRenew,
+		hubapi.RenewRequest{Protocol: hubapi.Protocol, Request: request}, &response); status != http.StatusOK {
+		h.t.Fatal(status, code)
+	}
+	return h.device(d.id, response.Certificate, key)
 }
 
 func observation(t *testing.T, node string) json.RawMessage {
@@ -215,11 +234,106 @@ func TestCodeCannotTakeOverDevice(t *testing.T) {
 	if replaced == nil {
 		t.Fatal(status, failure)
 	}
-	if _, status, code := h.report(d, observation(t, d.id)); status != http.StatusForbidden || code != hubapi.CodeRevoked {
-		t.Fatal("previous certificate still works", status, code)
+	if _, status, code := h.report(d, observation(t, d.id)); status != http.StatusOK {
+		t.Fatal("the answer may be lost, so the previous certificate must still work", status, code)
 	}
 	if _, status, code := h.report(replaced, observation(t, d.id)); status != http.StatusOK {
 		t.Fatal(status, code)
+	}
+	if _, status, code := h.report(d, observation(t, d.id)); status != http.StatusForbidden || code != hubapi.CodeRevoked {
+		t.Fatal("previous certificate still works", status, code)
+	}
+}
+
+// A device that did not get the answer asks again with the same code and key.
+func TestCodeCanBeRepeatedByTheSameKeyOnly(t *testing.T) {
+	limits := Limits{RequestsPerMinute: 600, BytesPerMinute: 1 << 20, EnrollPerMinute: 60}
+	start := func(t *testing.T) (*testHub, string, *ecdsa.PrivateKey, *testDevice) {
+		h := startHub(t, limits)
+		code := h.code(CodeOptions{Alias: "pi"})
+		key, _ := pki.NewKey()
+		d, status, failure := h.enrollKey(code, service.NewID("node"), key)
+		if d == nil {
+			t.Fatal(status, failure)
+		}
+		return h, code, key, d
+	}
+	refused := func(t *testing.T, h *testHub, code, id string, key *ecdsa.PrivateKey) {
+		t.Helper()
+		if _, status, failure := h.enrollKey(code, id, key); status != http.StatusForbidden || failure != hubapi.CodeRefused {
+			t.Fatal(status, failure)
+		}
+	}
+	t.Run("same key", func(t *testing.T) {
+		h, code, key, d := start(t)
+		again, status, failure := h.enrollKey(code, d.id, key)
+		if again == nil || again.serial != d.serial {
+			t.Fatal(again, status, failure)
+		}
+		if _, status, failure := h.report(again, observation(t, d.id)); status != http.StatusOK {
+			t.Fatal(status, failure)
+		}
+		state, _ := h.store.State(ctx)
+		if len(state.Nodes) != 1 || len(state.Nodes[0].Certificates) != 1 {
+			t.Fatal(state.Nodes)
+		}
+		entries, _ := h.store.Audit(ctx, 1)
+		if e := entries[0]; e.Action != ActionEnroll || e.Outcome != OutcomeOK || e.Reason != "repeated" || e.Serial != d.serial {
+			t.Fatal(e)
+		}
+	})
+	t.Run("others", func(t *testing.T) {
+		h, code, key, d := start(t)
+		other, _ := pki.NewKey()
+		refused(t, h, code, d.id, other)
+		refused(t, h, code, service.NewID("node"), key)
+		if n := h.refusals("used_code"); n != 2 {
+			t.Fatal(n)
+		}
+	})
+	t.Run("expired", func(t *testing.T) {
+		h, code, key, d := start(t)
+		h.skew.Store(int64(DefaultCodeLifetime))
+		refused(t, h, code, d.id, key)
+	})
+	t.Run("revoked", func(t *testing.T) {
+		h, code, key, d := start(t)
+		if _, err := h.admin.Revoke(ctx, "pi"); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, h, code, d.id, key)
+		if d, status, failure := h.enroll(h.code(CodeOptions{Node: "pi"}), d.id); d == nil {
+			t.Fatal(status, failure)
+		}
+		refused(t, h, code, d.id, key)
+	})
+	t.Run("renewed", func(t *testing.T) {
+		h, code, key, d := start(t)
+		if _, status, failure := h.report(h.renew(d), observation(t, d.id)); status != http.StatusOK {
+			t.Fatal(status, failure)
+		}
+		refused(t, h, code, d.id, key)
+	})
+}
+
+// The device renews while the answer to its new enrollment is on its way.
+func TestRenewalKeepsUnusedEnrollment(t *testing.T) {
+	h := startHub(t, Limits{RequestsPerMinute: 600, BytesPerMinute: 1 << 20, EnrollPerMinute: 60})
+	d := h.mustEnroll("pi")
+	enrolled, status, failure := h.enroll(h.code(CodeOptions{Node: "pi"}), d.id)
+	if enrolled == nil {
+		t.Fatal(status, failure)
+	}
+	h.renew(d)
+	renewed := h.renew(d)
+	for _, current := range []*testDevice{renewed, enrolled} {
+		if _, status, failure := h.report(current, observation(t, d.id)); status != http.StatusOK {
+			t.Fatal(status, failure)
+		}
+	}
+	state, _ := h.store.State(ctx)
+	if c := state.Nodes[0].Certificates; len(c) != 1 || c[0].Serial != enrolled.serial {
+		t.Fatal(c)
 	}
 }
 
@@ -325,21 +439,11 @@ func TestRevocationEndsOpenConnection(t *testing.T) {
 func TestRenewalKeepsOldCertificateUntilNewOneIsUsed(t *testing.T) {
 	h := startHub(t, Limits{RequestsPerMinute: 600, BytesPerMinute: 1 << 20, EnrollPerMinute: 10})
 	d := h.mustEnroll("pi")
-	renew := func() *testDevice {
-		key, _ := pki.NewKey()
-		request, _ := pki.NewRequest(key)
-		var response hubapi.RenewResponse
-		if status, code := post(t, d.client, "https://"+h.server.ReportAddr().String()+hubapi.PathRenew,
-			hubapi.RenewRequest{Protocol: hubapi.Protocol, Request: request}, &response); status != http.StatusOK {
-			t.Fatal(status, code)
-		}
-		return &testDevice{id: d.id, client: h.client(response.Certificate, key)}
-	}
-	lost := renew()
+	lost := h.renew(d)
 	if _, status, _ := h.report(d, observation(t, d.id)); status != http.StatusOK {
 		t.Fatal("a lost renewal locked the device out")
 	}
-	renewed := renew()
+	renewed := h.renew(d)
 	if _, status, _ := h.report(lost, observation(t, d.id)); status != http.StatusForbidden {
 		t.Fatal("abandoned renewal still works")
 	}

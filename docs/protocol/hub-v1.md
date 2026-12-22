@@ -14,7 +14,9 @@ The code has the form `nuntius1.<secret>.<fingerprint>`. The fingerprint is the 
 
 The request holds the code, the device ID, OS, architecture and a PKCS #10 certificate request. The hub ignores all names in the certificate request and issues a certificate for the device ID. The answer contains the device certificate, the authority certificate, the report port and the name the hub uses for the device.
 
-A device ID that the hub already knows is refused unless the code was made for that device.
+A device ID that the hub already knows is refused unless the code was made for that device. That device then has two certificates. The first use of the new one ends the old one.
+
+The answer can get lost. The device therefore stores its new key before it sends the request, and repeats the request with the same key when the user enters the same code again. Until the code expires, the hub returns the same certificate to the same device ID and key. It refuses the code from any other key, after a revocation, and once that certificate was replaced.
 
 ## Reports
 
@@ -30,7 +32,7 @@ An observation must carry the ID of the device whose certificate is used. The ob
 
 ## Renewal
 
-The request holds a new certificate request, the answer the new certificate. The previous certificate works until the first request with the new one.
+The request holds a new certificate request, the answer the new certificate. The previous certificate works until the first request with the new one. An unused earlier renewal ends, an unused enrollment does not.
 
 ## Errors
 

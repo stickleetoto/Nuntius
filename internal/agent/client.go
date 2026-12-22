@@ -46,6 +46,14 @@ func (e *HubError) Refused() bool {
 	return e.Code == hubapi.CodeRevoked || e.Code == hubapi.CodeUnknownNode
 }
 
+// invalidContent reports that the hub read the request and will never accept
+// it. Every other problem may pass, so nothing may be deleted because of it.
+func invalidContent(err error) bool {
+	var answer *HubError
+	return errors.As(err, &answer) && answer.Code == hubapi.CodeInvalid &&
+		(answer.Status == http.StatusBadRequest || answer.Status == http.StatusRequestEntityTooLarge)
+}
+
 // newClient ignores proxy settings and redirects: a device talks only to the
 // address given at enrollment.
 func newClient(config *tls.Config) *http.Client {
@@ -144,10 +152,10 @@ type EnrollOptions struct {
 }
 
 // Enroll exchanges a one-time code for a certificate. The private key never
-// leaves the device.
+// leaves the device. After a lost answer the same code works again.
 func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Credentials, error) {
 	none := Credentials{}
-	_, fingerprint, err := hubapi.ParseCode(o.Code)
+	secret, fingerprint, err := hubapi.ParseCode(o.Code)
 	if err != nil {
 		return none, err
 	}
@@ -164,13 +172,15 @@ func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Cre
 		return none, err
 	}
 	host, _, _ := net.SplitHostPort(address)
-	report := ""
+	report, reportHosts := "", []string{}
 	if o.ReportAddress != "" {
 		if report, err = withPort(o.ReportAddress, DefaultReportPort); err != nil {
 			return none, err
 		}
+		reportHost, _, _ := net.SplitHostPort(report)
+		reportHosts = append(reportHosts, reportHost)
 	}
-	key, err := pki.NewKey()
+	key, err := s.enrollmentKey(ctx, secret)
 	if err != nil {
 		return none, err
 	}
@@ -178,12 +188,19 @@ func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Cre
 	if err != nil {
 		return none, err
 	}
-	client := newClient(pki.PinnedConfig(fingerprint, host))
+	// Both ports use one certificate, so a wrong report address shows up before
+	// the code is used.
+	client := newClient(pki.PinnedConfig(fingerprint, host, reportHosts...))
 	defer client.CloseIdleConnections()
 	var answer hubapi.EnrollResponse
 	if err := call(ctx, client, address, hubapi.PathEnroll, hubapi.EnrollRequest{
 		Protocol: hubapi.Protocol, Code: o.Code, NodeID: nodeID, OS: runtime.GOOS, Arch: runtime.GOARCH, ToolVersion: o.Version, Request: csr,
 	}, &answer); err != nil {
+		if wrong := new(x509.HostnameError); errors.As(err, wrong) {
+			err = fmt.Errorf("%w; add %s on the hub with nuntius hub hosts and restart it", err, wrong.Host)
+		} else if !errors.As(err, new(*HubError)) {
+			err = fmt.Errorf("%w (you can enter the same code again until it expires)", err)
+		}
 		return none, err
 	}
 	if report == "" {
@@ -203,23 +220,14 @@ func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Cre
 	if next.Identity, err = checkedIdentity(key, answer.Certificate, authority, nodeID); err != nil {
 		return none, err
 	}
-	if previous, err := old.authority(); old.Authority != "" && (err != nil || pki.Fingerprint(previous) != fingerprint) {
-		// Waiting observations were collected for the other hub.
-		if err := s.reset(ctx); err != nil {
-			return none, err
-		}
-	}
-	release, err := s.lock(ctx)
-	if err != nil {
-		return none, err
-	}
-	defer release()
-	return next, s.write("credentials.json", next)
+	previous, err := old.authority()
+	otherHub := old.Authority != "" && (err != nil || pki.Fingerprint(previous) != fingerprint)
+	return next, s.adopt(ctx, next, otherHub)
 }
 
 // checkedIdentity makes sure that a new certificate works before it replaces
-// anything. The local clock is not consulted: a device without a battery clock
-// may enroll before it knows the time.
+// anything. The validity period is not checked: the hub decides with its own
+// clock, and the handshake already failed if the local clock is far off.
 func checkedIdentity(key *ecdsa.PrivateKey, text string, authority *x509.Certificate, nodeID string) (string, error) {
 	certificates, err := pki.DecodeCertificates([]byte(text))
 	if err != nil {

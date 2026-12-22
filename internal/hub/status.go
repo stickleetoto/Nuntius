@@ -63,8 +63,10 @@ func Status(ctx context.Context, store *hubstore.Store, now time.Time) ([]model.
 			status.ClockWarning = r.ClockOffset().Abs() > clockTolerance
 			status.Connection = Classify(r.ReceivedAt, time.Duration(r.IntervalSeconds)*time.Second, now)
 		}
-		if n := len(node.Certificates); n > 0 {
-			status.CertificateNotAfter = &node.Certificates[n-1].NotAfter
+		for i := range node.Certificates {
+			if end := &node.Certificates[i].NotAfter; status.CertificateNotAfter == nil || end.After(*status.CertificateNotAfter) {
+				status.CertificateNotAfter = end
+			}
 		}
 		if node.State == model.HubNodeRevoked {
 			status.Connection = model.ConnectionRevoked

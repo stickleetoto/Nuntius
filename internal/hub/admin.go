@@ -26,19 +26,26 @@ const (
 	DefaultCodeLifetime = 10 * time.Minute
 	MaxCodeLifetime     = 24 * time.Hour
 	DefaultCertDays     = 90
+	// MinCertDays leaves two attempts to renew, in the last third of the
+	// lifetime, to a device with the longest interval.
+	MinCertDays = 7
 
-	// keptCodes limits how many finished codes stay for reference.
+	// keptCodes limits how many finished codes stay for reference, maxCodes how
+	// many others may exist at a time.
 	keptCodes = 100
+	maxCodes  = 1000
 )
 
 // Audit actions and outcomes.
 const (
-	ActionInit   = "hub_init"
-	ActionCode   = "code_create"
-	ActionEnroll = "enroll"
-	ActionRenew  = "renew"
-	ActionRevoke = "revoke"
-	ActionReport = "report"
+	ActionInit    = "hub_init"
+	ActionHosts   = "hub_hosts"
+	ActionCode    = "code_create"
+	ActionConnect = "connect"
+	ActionEnroll  = "enroll"
+	ActionRenew   = "renew"
+	ActionRevoke  = "revoke"
+	ActionReport  = "report"
 
 	OutcomeOK      = "ok"
 	OutcomeRefused = "refused"
@@ -78,7 +85,10 @@ func (a Admin) SetHosts(ctx context.Context, hosts []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return hosts, a.Store.UpdateConfig(ctx, func(c *hubstore.Config) { c.Hosts = hosts })
+	if err := a.Store.UpdateConfig(ctx, func(c *hubstore.Config) { c.Hosts = hosts }); err != nil {
+		return nil, err
+	}
+	return hosts, a.audit(ctx, model.AuditEntry{Action: ActionHosts, Reason: "hosts:" + strings.Join(hosts, ",")})
 }
 
 // NormalizeHosts accepts host names and IP addresses without ports.
@@ -166,10 +176,11 @@ func (a Admin) CreateCode(ctx context.Context, o CodeOptions) (string, model.Enr
 				return err
 			}
 		}
-		state.Codes = append(state.Codes, code)
-		if extra := len(state.Codes) - keptCodes; extra > 0 {
-			state.Codes = slices.Delete(state.Codes, 0, extra)
+		var valid int
+		if state.Codes, valid = pruneCodes(state.Codes, now); valid >= maxCodes {
+			return fmt.Errorf("%d codes are still valid; wait until some expire", valid)
 		}
+		state.Codes = append(state.Codes, code)
 		return nil
 	})
 	if err != nil {
@@ -179,12 +190,38 @@ func (a Admin) CreateCode(ctx context.Context, o CodeOptions) (string, model.Enr
 	return hubapi.FormatCode(secret, pki.Fingerprint(authority.Certificate)), code, err
 }
 
+// pruneCodes drops the oldest finished codes and counts the valid ones. Those
+// are never dropped, because their devices could not tell why they are refused.
+func pruneCodes(codes []model.EnrollmentCode, now time.Time) (kept []model.EnrollmentCode, valid int) {
+	finished := func(c model.EnrollmentCode) bool { return c.CancelledAt != nil || !now.Before(c.ExpiresAt) }
+	for _, c := range codes {
+		if !finished(c) {
+			valid++
+		}
+	}
+	extra := len(codes) - valid - keptCodes
+	for i := range codes {
+		if finished(codes[i]) {
+			codes[i].Certificate = nil
+		}
+	}
+	kept = slices.DeleteFunc(codes, func(c model.EnrollmentCode) bool {
+		if extra <= 0 || !finished(c) {
+			return false
+		}
+		extra--
+		return true
+	})
+	return kept, valid
+}
+
 func codeDigest(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
 }
 
-// Revoke takes effect with the device's next request. Reports stay stored.
+// Revoke takes effect with the device's next request. It also cancels unused
+// codes that would let the device return. Reports stay stored.
 func (a Admin) Revoke(ctx context.Context, ref string) (model.HubNode, error) {
 	var revoked model.HubNode
 	now := a.now()
@@ -193,10 +230,17 @@ func (a Admin) Revoke(ctx context.Context, ref string) (model.HubNode, error) {
 		if err != nil {
 			return err
 		}
-		if node.State == model.HubNodeRevoked {
+		cancelled := false
+		for i := range state.Codes {
+			if c := &state.Codes[i]; c.NodeID == node.ID && c.UsedAt == nil && c.CancelledAt == nil && now.Before(c.ExpiresAt) {
+				c.CancelledAt, cancelled = &now, true
+			}
+		}
+		if node.State != model.HubNodeRevoked {
+			node.State, node.RevokedAt, node.Certificates = model.HubNodeRevoked, &now, []model.IssuedCertificate{}
+		} else if !cancelled {
 			return fmt.Errorf("%q is already revoked", node.Alias)
 		}
-		node.State, node.RevokedAt, node.Certificates = model.HubNodeRevoked, &now, []model.IssuedCertificate{}
 		revoked = *node
 		return nil
 	})

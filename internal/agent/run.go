@@ -46,6 +46,14 @@ type Agent struct {
 	interval time.Duration
 	// Tests shorten these.
 	retry, pause time.Duration
+	// Interval timing uses the monotonic clock, so setting the clock of the
+	// device does not cause a pause or a burst.
+	clock func() time.Time
+	sleep func(context.Context, time.Duration) error
+
+	// singly counts entries to send one by one after the hub refused a batch.
+	singly      int
+	nextRenewal time.Time
 
 	report Report
 	client *http.Client
@@ -75,6 +83,9 @@ func (a *Agent) prepare(ctx context.Context, interval time.Duration) (func(), er
 	if a.retry == 0 {
 		a.retry, a.pause = minRetry, batchPause
 	}
+	if a.clock == nil {
+		a.clock, a.sleep = time.Now, sleep
+	}
 	a.log, a.interval = log.New(a.Log, "", log.LstdFlags), interval
 	if _, err := a.Store.Credentials(); err != nil {
 		return nil, err
@@ -83,6 +94,7 @@ func (a *Agent) prepare(ctx context.Context, interval time.Duration) (func(), er
 	if err != nil {
 		return nil, err
 	}
+	a.Store.removeStale()
 	if a.report, err = a.Store.report(); err != nil {
 		// Status is only informative and is rebuilt here.
 		a.report = Report{}
@@ -98,16 +110,24 @@ func (a *Agent) prepare(ctx context.Context, interval time.Duration) (func(), er
 }
 
 // Once observes and delivers a single time, including everything still queued.
-func (a *Agent) Once(ctx context.Context) error {
-	release, err := a.prepare(ctx, hubapi.DefaultInterval)
+// The hub expects the next report after interval.
+func (a *Agent) Once(ctx context.Context, interval time.Duration) error {
+	release, err := a.prepare(ctx, interval)
 	if err != nil {
 		return err
 	}
 	defer release()
 	captured := a.capture(ctx)
-	sent := a.deliver(ctx)
-	a.finish(errors.Join(captured, sent))
-	return errors.Join(captured, sent)
+	for {
+		more, sent := a.deliver(ctx)
+		a.finish(errors.Join(captured, sent))
+		if sent == nil && more {
+			sent = a.sleep(ctx, a.pause)
+		}
+		if sent != nil || !more {
+			return errors.Join(captured, sent)
+		}
+	}
 }
 
 // Run reports until ctx ends or the hub refuses this device for good.
@@ -118,29 +138,32 @@ func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
 	}
 	defer release()
 	// Devices that start together, for example after a power failure, spread out.
-	if err := sleep(ctx, rand.N(min(interval, maxStartDelay))); err != nil {
+	if err := a.sleep(ctx, rand.N(min(interval, maxStartDelay))); err != nil {
 		return nil
 	}
 	a.log.Printf("reporting every %s", interval)
 	var nextCapture, nextSend time.Time
+	// Each error stays in the status until the next attempt of its kind.
+	var captured, sent error
 	failures := 0
 	for {
-		// Interval timing uses the monotonic clock, so setting the clock does
-		// not cause a pause or a burst.
-		now := time.Now()
-		var captured, sent error
+		now := a.clock()
 		if !now.Before(nextCapture) {
 			captured = a.capture(ctx)
 			nextCapture = now.Add(jitter(interval))
 		}
 		if !now.Before(nextSend) {
-			sent = a.deliver(ctx)
-			if sent == nil {
-				failures = 0
-				nextSend = nextCapture
-			} else {
+			// One batch at a time, so a long backlog does not hold up observing.
+			var more bool
+			more, sent = a.deliver(ctx)
+			switch {
+			case sent != nil:
 				failures++
-				nextSend = time.Now().Add(a.delay(failures, sent))
+				nextSend = a.clock().Add(a.delay(failures, sent))
+			case more:
+				failures, nextSend = 0, a.clock().Add(a.pause)
+			default:
+				failures, nextSend = 0, nextCapture
 			}
 		}
 		if ctx.Err() != nil {
@@ -155,7 +178,7 @@ func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
 		if nextSend.Before(wake) {
 			wake = nextSend
 		}
-		if sleep(ctx, time.Until(wake)) != nil {
+		if a.sleep(ctx, wake.Sub(a.clock())) != nil {
 			return nil
 		}
 	}
@@ -216,55 +239,51 @@ func (a *Agent) capture(ctx context.Context) error {
 	return errors.Join(err, a.measure(ctx))
 }
 
-// deliver sends the queue, oldest first.
-func (a *Agent) deliver(ctx context.Context) error {
+// deliver sends the next batch, oldest first, and reports whether more waits.
+func (a *Agent) deliver(ctx context.Context) (more bool, err error) {
 	pair, err := a.connect()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if left := pair.Leaf.NotAfter.Sub(a.Now()); left <= 0 {
-		return fmt.Errorf("the device certificate expired at %s; enroll again with a code from the hub made with --node", pair.Leaf.NotAfter.UTC().Format(time.RFC3339))
-	} else if left < pair.Leaf.NotAfter.Sub(pair.Leaf.NotBefore)/3 {
+		return false, fmt.Errorf("the device certificate expired at %s; enroll again with a code from the hub made with --node", pair.Leaf.NotAfter.UTC().Format(time.RFC3339))
+	} else if left < pair.Leaf.NotAfter.Sub(pair.Leaf.NotBefore)/3 && !a.clock().Before(a.nextRenewal) {
 		// A failed renewal leaves a third of the lifetime for further attempts.
 		if err := a.renew(ctx); err != nil {
 			if refused(err) {
-				return a.refuse(err)
+				return false, a.refuse(err)
 			}
 			a.log.Printf("certificate renewal: %v", err)
+			a.nextRenewal = a.clock().Add(maxRetry)
 		}
+	}
+	keys, err := a.Store.pending()
+	if err != nil || len(keys) == 0 {
+		return false, err
 	}
 	limit := hubapi.MaxBatch
-	for first := true; ; first = false {
-		keys, err := a.Store.pending()
-		if err != nil || len(keys) == 0 {
-			return err
-		}
-		if !first {
-			if err := sleep(ctx, a.pause); err != nil {
-				return err
-			}
-		}
-		sent, err := a.sendBatch(ctx, keys[:min(len(keys), limit)])
-		var answer *HubError
-		if errors.As(err, &answer) && answer.Code == hubapi.CodeInvalid {
-			// One entry must not block all others. Find it by sending singly.
-			if len(sent) > 1 {
-				limit = 1
-				continue
-			}
-			a.reject(answer.Message)
-			if err := a.Store.queue().Remove(sent[0]); err != nil {
-				return err
-			}
-			continue
-		}
-		if refused(err) {
-			return a.refuse(err)
-		}
-		if err != nil {
-			return err
-		}
+	if a.singly > 0 {
+		limit = 1
 	}
+	sent, err := a.sendBatch(ctx, keys[:min(len(keys), limit)])
+	if invalidContent(err) {
+		// One entry must not block all others. Find it by sending singly.
+		if len(sent) > 1 {
+			a.singly = len(sent)
+			return true, nil
+		}
+		a.reject(err.Error())
+		err = a.Store.queue().Remove(sent[0])
+	}
+	if refused(err) {
+		return false, a.refuse(err)
+	}
+	if err != nil {
+		return false, err
+	}
+	a.singly = max(a.singly-1, 0)
+	left, err := a.Store.Queued()
+	return left > 0, err
 }
 
 func refused(err error) bool {

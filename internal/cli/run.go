@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -290,10 +289,10 @@ func untimed(args []string) bool {
 		return false
 	}
 	switch args[0] + " " + args[1] {
-	case "hub serve", "agent enroll":
+	// agent run --once also sends what is queued, which can take minutes. Each
+	// step of it has its own limit.
+	case "hub serve", "agent enroll", "agent run":
 		return true
-	case "agent run":
-		return !slices.Contains(args[2:], "--once")
 	}
 	return false
 }

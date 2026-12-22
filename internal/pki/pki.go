@@ -25,8 +25,15 @@ import (
 const (
 	AuthorityLifetime = 10 * 365 * 24 * time.Hour
 	ServerLifetime    = 90 * 24 * time.Hour
-	// backdate tolerates small clock differences between hub and devices.
-	backdate = 5 * time.Minute
+
+	// authorityBackdate covers devices whose clock is slow, for example because
+	// it runs in another time zone.
+	authorityBackdate = 24 * time.Hour
+	// serverBackdate lets a slow device return after a restart of the hub. With
+	// ServerLifetime it stays below the 398 days that browsers accept.
+	serverBackdate = 300 * 24 * time.Hour
+	// nodeBackdate covers small corrections of the hub clock.
+	nodeBackdate = 5 * time.Minute
 
 	nodeURI = "nuntius:node:"
 )
@@ -45,7 +52,7 @@ func NewAuthority(now time.Time) (*Authority, error) {
 	template := &x509.Certificate{
 		SerialNumber:          newSerial(),
 		Subject:               pkix.Name{CommonName: "Nuntius private hub"},
-		NotBefore:             now.Add(-backdate),
+		NotBefore:             now.Add(-authorityBackdate),
 		NotAfter:              now.Add(AuthorityLifetime),
 		IsCA:                  true,
 		BasicConstraintsValid: true,
@@ -84,10 +91,14 @@ func (a *Authority) IssueServer(hosts []string, now time.Time) (tls.Certificate,
 	if err != nil {
 		return tls.Certificate{}, err
 	}
+	start := now.Add(-serverBackdate)
+	if start.Before(a.Certificate.NotBefore) {
+		start = a.Certificate.NotBefore
+	}
 	template := &x509.Certificate{
 		SerialNumber: newSerial(),
 		Subject:      pkix.Name{CommonName: "Nuntius hub"},
-		NotBefore:    now.Add(-backdate),
+		NotBefore:    start,
 		NotAfter:     now.Add(ServerLifetime),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -121,7 +132,7 @@ func (a *Authority) IssueNode(request *x509.CertificateRequest, nodeID string, n
 		SerialNumber: newSerial(),
 		Subject:      pkix.Name{CommonName: nodeID},
 		URIs:         []*url.URL{{Scheme: "nuntius", Opaque: "node:" + nodeID}},
-		NotBefore:    now.Add(-backdate),
+		NotBefore:    now.Add(-nodeBackdate),
 		NotAfter:     now.Add(lifetime),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
@@ -162,8 +173,9 @@ func (a *Authority) Pool() *x509.CertPool {
 }
 
 // PinnedConfig trusts exactly one authority, known only by its fingerprint. It
-// is used once, before the device has the authority certificate.
-func PinnedConfig(fingerprint, serverName string) *tls.Config {
+// is used once, before the device has the authority certificate. The server
+// certificate must be valid for all names, of which the first is dialed.
+func PinnedConfig(fingerprint, serverName string, more ...string) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		ServerName: serverName,
@@ -183,6 +195,11 @@ func PinnedConfig(fingerprint, serverName string) *tls.Config {
 			_, err := state.PeerCertificates[0].Verify(x509.VerifyOptions{
 				DNSName: serverName, Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 			})
+			for _, name := range more {
+				if err == nil {
+					err = state.PeerCertificates[0].VerifyHostname(name)
+				}
+			}
 			return err
 		},
 	}

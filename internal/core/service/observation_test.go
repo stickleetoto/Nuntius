@@ -163,3 +163,33 @@ func TestUnlimitedMTUSurvivesExchange(t *testing.T) {
 		t.Fatal(o.Links, err)
 	}
 }
+
+func TestManyInterfacesStayImportable(t *testing.T) {
+	state, kinds := sampleState(), map[string]model.LinkKind{"uplink": model.LinkEthernet}
+	state.Interfaces, state.Routes = nil, []model.Route{{Destination: "::/0", Interface: "uplink"}}
+	for i := range 400 {
+		name := fmt.Sprint("veth", i)
+		kinds[name] = model.LinkVirtual
+		state.Interfaces = append(state.Interfaces, model.NetworkInterface{Name: name, MTU: 1500})
+	}
+	state.Interfaces = append(state.Interfaces, model.NetworkInterface{Name: "uplink", MTU: 9000})
+	for _, detail := range []model.DetailLevel{model.DetailBasic, model.DetailExtended} {
+		data, err := EncodeObservation(BuildObservation(NewID("node"), state, LinkFacts{Kinds: kinds, EgressIPv4: "veth399"}, detail))
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, err := DecodeObservation(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(o.Links) != maxObservedLinks || routeLink(o, o.Routes.IPv6).MTU != 9000 || routeLink(o, o.Routes.IPv4).Kind != model.LinkVirtual {
+			t.Fatal(len(o.Links), o.Routes)
+		}
+		if len(o.Missing) != 1 || o.Missing[0] != (model.MissingField{Field: "links", Reason: model.MissingTruncated}) {
+			t.Fatal(o.Missing)
+		}
+		if o.Extended != nil && (len(o.Extended.Links) != maxObservedLinks || o.Extended.Links[0].Name != "veth0" || o.Extended.Links[255].Name != "uplink") {
+			t.Fatal(len(o.Extended.Links))
+		}
+	}
+}

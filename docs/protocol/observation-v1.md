@@ -36,13 +36,14 @@ All fields above are required except `routes.*.link`.
 | `observation_id`, `node_id` | `obs-` or `node-` and 32 lowercase hexadecimal digits. Random, unrelated to hardware |
 | `observed_at` | RFC 3339 time from the device's own clock |
 | `detail` | `basic` or `extended` |
+| `links` | At most 256. On a device with more, the links of the default routes and the first others are kept, and `missing` lists `links` as `truncated` |
 | `links[].kind` | `ethernet`, `wifi`, `tunnel`, `loopback`, `virtual`, `other` |
 | `links[].ref` | Kind and a counter. Real interface names are not used because they can contain a MAC address or a personal label |
 | `links[].mtu` | 0 means the platform reported no limit |
 | `routes.*.default` | `present`, `absent`, or `unknown` when the query failed |
 | `routes.*.link` | The link the system uses for outgoing traffic. With a full-tunnel VPN this is the tunnel, even if the route table has no default entry for it |
 | `dns.status` | `configured`, `none`, or `unknown`. Windows placeholder resolvers (`fec0::/10`) are not counted |
-| `missing[].reason` | `collector_failed`, `unresolved`, `not_reported`. Error text is never included |
+| `missing[].reason` | `collector_failed`, `unresolved`, `not_reported`, `truncated`. Error text is never included |
 
 `extended` appears only with `"detail": "extended"`. It may hold `hostname`, `links` (`ref`, `name`, `addresses`), `default_gateways` and `dns_servers`. Neither level contains MAC addresses, Wi-Fi names, ports, connections or processes. A MAC address inside a name is replaced by `(hidden)`, so `enx00005e005301` becomes `enx(hidden)`. An EUI-64 IPv6 address, which is built from a MAC address, is reduced to its `/64` network.
 

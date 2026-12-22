@@ -47,6 +47,8 @@ const (
 	MissingCollectorFailed MissingReason = "collector_failed"
 	MissingNotReported     MissingReason = "not_reported"
 	MissingUnresolved      MissingReason = "unresolved"
+	// MissingTruncated means the list was longer than the format allows.
+	MissingTruncated MissingReason = "truncated"
 )
 
 // Observation is the exchange format between devices. The basic level holds no

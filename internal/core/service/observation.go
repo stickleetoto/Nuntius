@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -70,6 +71,17 @@ func BuildObservation(nodeID string, state model.NetworkState, facts LinkFacts, 
 		o.ObservedAt = time.Now().UTC()
 	}
 
+	unavailable := unavailableCategories(state)
+	missing := func(field string, reason model.MissingReason) {
+		o.Missing = append(o.Missing, model.MissingField{Field: field, Reason: reason})
+	}
+	if len(state.Interfaces) > maxObservedLinks {
+		ipv4, _ := defaultInterface(state.Routes, "0.0.0.0/0", facts.EgressIPv4)
+		ipv6, _ := defaultInterface(state.Routes, "::/0", facts.EgressIPv6)
+		state.Interfaces = capInterfaces(state.Interfaces, ipv4, ipv6)
+		missing("links", model.MissingTruncated)
+	}
+
 	refs := map[string]string{}
 	counts := map[model.LinkKind]int{}
 	for _, iface := range state.Interfaces {
@@ -83,10 +95,6 @@ func BuildObservation(nodeID string, state model.NetworkState, facts LinkFacts, 
 		o.Links = append(o.Links, model.ObservedLink{Ref: ref, Kind: kind, Up: hasFlag(iface.Flags, "up"), MTU: max(iface.MTU, 0)})
 	}
 
-	unavailable := unavailableCategories(state)
-	missing := func(field string, reason model.MissingReason) {
-		o.Missing = append(o.Missing, model.MissingField{Field: field, Reason: reason})
-	}
 	route := func(field, prefix, egress string, failed bool) model.DefaultRoute {
 		link, found := defaultInterface(state.Routes, prefix, egress)
 		if failed && egress == "" {
@@ -120,6 +128,29 @@ func BuildObservation(nodeID string, state model.NetworkState, facts LinkFacts, 
 		o.Extended = extendedDetail(state, refs, servers)
 	}
 	return o
+}
+
+// capInterfaces keeps the first interfaces that fit in the exchange format and
+// always those used by a default route.
+func capInterfaces(all []model.NetworkInterface, keep ...string) []model.NetworkInterface {
+	room := maxObservedLinks
+	for _, iface := range all {
+		if slices.Contains(keep, iface.Name) {
+			room--
+		}
+	}
+	out := make([]model.NetworkInterface, 0, maxObservedLinks)
+	for _, iface := range all {
+		kept := slices.Contains(keep, iface.Name)
+		if !kept && room > 0 {
+			kept = true
+			room--
+		}
+		if kept {
+			out = append(out, iface)
+		}
+	}
+	return out
 }
 
 func extendedDetail(state model.NetworkState, refs map[string]string, servers []string) *model.ExtendedDetail {

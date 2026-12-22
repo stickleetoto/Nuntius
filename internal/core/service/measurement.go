@@ -212,7 +212,7 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement, byFamily 
 		at := m.Measurement.MeasuredAt
 		var clockError *time.Duration
 		if m.Clock != nil {
-			at = at.Add(-milliseconds(m.Clock.OffsetMS))
+			at = MeasuredAt(m)
 			e := milliseconds(m.Clock.ErrorMS)
 			clockError = &e
 		}
@@ -269,6 +269,15 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement, byFamily 
 		}
 	}
 	return side, series
+}
+
+// MeasuredAt returns the time of a result on the clock of the hub, or its
+// arrival when the offset is unknown.
+func MeasuredAt(m model.HubMeasurement) time.Time {
+	if m.Clock == nil {
+		return m.ReceivedAt
+	}
+	return m.Measurement.MeasuredAt.Add(-milliseconds(m.Clock.OffsetMS))
 }
 
 func milliseconds(value float64) time.Duration {

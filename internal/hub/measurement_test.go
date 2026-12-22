@@ -74,6 +74,35 @@ func TestCompareDevicesWithDifferentClocks(t *testing.T) {
 	}
 }
 
+// The period of a comparison counts from the time of the measurement, also for
+// results that waited in the queue. An estimate from before the clock was set
+// is not stored.
+func TestCompareUsesTheTimeOfTheMeasurement(t *testing.T) {
+	h := startHub(t, Limits{RequestsPerMinute: 600, BytesPerMinute: 1 << 20, EnrollPerMinute: 60})
+	for i, name := range []string{"desktop", "pi"} {
+		id := service.NewID(service.NodeIDPrefix)
+		d, _, _ := h.enroll(h.code(CodeOptions{Alias: name}), id)
+		var old []json.RawMessage
+		for n := range 6 {
+			old = append(old, measurement(t, id, time.Now().Add(time.Duration(n-120)*time.Minute), 5))
+		}
+		h.measure(d, time.Now(), &model.ClockEstimate{ErrorMS: 50}, old...)
+		if i == 1 {
+			continue
+		}
+		h.measure(d, time.Now(), &model.ClockEstimate{OffsetMS: 3_600_000, ErrorMS: 50}, measurement(t, id, time.Now().Add(-time.Second), 5))
+		stored, err := h.store.Measurements(ctx, id, 1)
+		if err != nil || len(stored) != 1 || stored[0].Clock != nil {
+			t.Errorf("%v %+v", err, stored)
+		}
+	}
+	for since, want := range map[time.Duration]bool{3 * time.Hour: true, time.Hour: false} {
+		if got, err := Compare(ctx, h.store, "desktop", "pi", "nas", time.Now().Add(-since)); err != nil || got.Comparable != want {
+			t.Errorf("since %s: %v %+v", since, err, got)
+		}
+	}
+}
+
 func TestMeasurementsOfOthersAreRejected(t *testing.T) {
 	h := startHub(t, Limits{})
 	id := service.NewID(service.NodeIDPrefix)

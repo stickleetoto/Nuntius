@@ -39,4 +39,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/v1/hub", s.api(nil, s.getHub))
 	s.mux.HandleFunc("/api/v1/devices", s.api(nil, s.getDevices))
 	s.mux.HandleFunc("/api/v1/devices/{id}", s.api(nil, s.getDevice))
+	s.mux.HandleFunc("/api/v1/devices/{id}/series", s.api([]string{"from", "to"}, s.getSeries))
+	s.mux.HandleFunc("/api/v1/devices/{id}/hourly", s.api(append([]string{"from", "to"}, seriesParams...), s.getHourly))
+	s.mux.HandleFunc("/api/v1/devices/{id}/measurements", s.api(append([]string{"from", "to", "cursor", "limit"}, seriesParams...), s.getMeasurements))
 }

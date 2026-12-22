@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/history"
 )
 
 func nodeID(n int) string { return fmt.Sprintf("node-%032x", n) }
@@ -151,6 +152,42 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
+func TestParameters(t *testing.T) {
+	s := newTest(Options{Devices: oneDevice(), History: history.New(t.TempDir())})
+	base := "/api/v1/devices/" + nodeID(1)
+	day := "from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"
+	series := "&target=web&metric=echo_rtt&unit=ms"
+	for target, want := range map[string]int{
+		"/api/v1/devices":                                           200,
+		"/api/v1/devices?stat=missing":                              400,
+		"/api/v1/devices?%zz":                                       400,
+		"/api/v1/nothing":                                           404,
+		"/api/v2/devices":                                           404,
+		"/api/v1/devices/" + nodeID(2):                              404,
+		"/api/v1/devices/..%2F..%2Fsecret":                          404,
+		base + "/series?" + day:                                     200,
+		base + "/series":                                            400,
+		base + "/series?from=x&to=y":                                400,
+		base + "/series?" + day + "&from=1":                         400,
+		base + "/hourly?" + day:                                     400,
+		base + "/hourly?" + day + series:                            200,
+		base + "/hourly?" + day + "&target=":                        400,
+		base + "/measurements?" + day + series + "&limit=5000":      200,
+		base + "/measurements?" + day + series + "&limit=5001":      400,
+		base + "/measurements?" + day + series + "&limit=0":         400,
+		base + "/measurements?" + day + series + "&cursor=nonsense": 400,
+		base + "/hourly?from=2026-01-02T00:00:00Z&to=2026-01-02T00:00:00Z" + series:       400,
+		base + "/hourly?from=2026-01-01T00:00:00Z&to=2026-04-04T00:00:00Z" + series:       200,
+		base + "/hourly?from=2026-01-01T00:00:00Z&to=2026-04-04T00:00:01Z" + series:       400,
+		base + "/measurements?from=2026-01-01T00:00:00Z&to=2026-01-04T00:00:00Z" + series: 200,
+		base + "/measurements?from=2026-01-01T00:00:00Z&to=2026-01-04T00:00:01Z" + series: 400,
+	} {
+		if w := request(t, s, "GET", target, nil); w.Code != want {
+			t.Errorf("%s: %d %s", target, w.Code, w.Body)
+		}
+	}
+}
+
 func TestUnknownIsNull(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	devices := oneDevice()
@@ -179,6 +216,18 @@ func TestUnknownIsNull(t *testing.T) {
 	devices.reports = nil
 	if out := get(t, s, "/api/v1/devices/"+nodeID(1), 200); out["report"] != nil {
 		t.Error("a device without reports has one")
+	}
+}
+
+func TestOptionalSources(t *testing.T) {
+	s := newTest(Options{Devices: oneDevice()})
+	if f := get(t, s, "/api/v1/hub", 200)["features"].(map[string]any); f["history"] != false || f["incidents"] != false {
+		t.Fatal(f)
+	}
+	for _, path := range []string{"/api/v1/devices/" + nodeID(1) + "/series"} {
+		if out := get(t, s, path, 501); out["code"] != "not_available" {
+			t.Fatal(out)
+		}
 	}
 }
 

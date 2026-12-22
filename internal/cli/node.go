@@ -222,6 +222,20 @@ func (a *App) confirmDetail(ctx context.Context, path string) error {
 It does not add MAC addresses, Wi-Fi names, ports, connections or processes.
 File: %s
 Anyone who receives the file can read these values. Type yes to continue: `, path)
+	return a.confirm(ctx, errDeclined)
+}
+
+// confirm returns declined for anything but yes, including closed input.
+func (a *App) confirm(ctx context.Context, declined error) error {
+	line, err := a.readLine(ctx)
+	if err == nil && !strings.EqualFold(line, "yes") {
+		err = declined
+	}
+	return err
+}
+
+// readLine returns an empty line for closed input.
+func (a *App) readLine(ctx context.Context) (string, error) {
 	answer := make(chan string, 1)
 	go func() {
 		line, _ := bufio.NewReader(a.in).ReadString('\n')
@@ -230,12 +244,9 @@ Anyone who receives the file can read these values. Type yes to continue: `, pat
 	select {
 	case <-ctx.Done():
 		fmt.Fprintln(a.err)
-		return ctx.Err()
+		return "", ctx.Err()
 	case line := <-answer:
-		if strings.EqualFold(strings.TrimSpace(line), "yes") {
-			return nil
-		}
-		return errDeclined
+		return strings.TrimSpace(line), nil
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/netip"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +102,18 @@ func TestDNSCommands(t *testing.T) {
 		{"dns", "compare", "a.example", "--type", "mx"}, {"dns", "resolver", "add", "dns.example"}, {"dns", "nonsense"},
 	} {
 		d.fail(t, args...)
+	}
+}
+
+func TestPingMethod(t *testing.T) {
+	d := newDevice(t, model.NetworkState{})
+	d.fail(t, "ping", "127.0.0.1", "--method", "raw")
+	d.fail(t, "ping", "127.0.0.1", "--method")
+	if runtime.GOOS != "windows" {
+		d.fail(t, "ping", "127.0.0.1", "--method", "native")
+		return
+	}
+	if out := d.run(t, "ping", "--method=native", "127.0.0.1", "--count", "1", "--json"); !strings.Contains(out, `"method": "native"`) {
+		t.Fatal(out)
 	}
 }

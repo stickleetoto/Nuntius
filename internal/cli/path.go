@@ -3,10 +3,12 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"nuntius/internal/core/model"
 	"nuntius/internal/core/service"
+	"nuntius/internal/platform"
 )
 
 // takeFamily removes -4, -6 and --family from args.
@@ -47,6 +49,32 @@ func (a *App) pathFor(opts pathArgs) service.PathService {
 	return path
 }
 
+// takeMethod removes --method from args. The native method is opt-in; see ADR 0003.
+func (a *App) takeMethod(args []string) (service.PathService, []string, error) {
+	path := a.path
+	for i, arg := range args {
+		name, method, inline := strings.Cut(arg, "=")
+		if name != "--method" {
+			continue
+		}
+		end := i + 1
+		if !inline && end < len(args) {
+			method = args[end]
+			end++
+		}
+		var err error
+		switch method {
+		case "command":
+		case "native":
+			path.Probe, err = platform.NewNativePathProbe()
+		default:
+			err = errors.New("--method must be command or native")
+		}
+		return path, append(slices.Clone(args[:i]), args[end:]...), err
+	}
+	return path, args, nil
+}
+
 func rttText(rtt model.RTT) string {
 	switch {
 	case rtt.RTTMS == nil:
@@ -61,8 +89,10 @@ func sampleText(sample model.PingSample) string {
 	switch {
 	case sample.Success:
 		return rttText(sample.RTT)
-	case sample.Status == model.ProbeICMPError:
+	case sample.Status == model.ProbeICMPError && sample.Responder != "":
 		return "ICMP error from " + sample.Responder
+	case sample.Status == model.ProbeICMPError:
+		return "ICMP error"
 	case sample.Status == model.ProbeSendFailed:
 		return "not sent"
 	case sample.Status == model.ProbeUnparsed:

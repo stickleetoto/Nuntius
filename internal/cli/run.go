@@ -212,11 +212,16 @@ func (a *App) Run(parent context.Context, args []string) error {
 		}
 		return a.printDiagnosis(result, parsed.json)
 	case "ping":
-		target, opts, err := parsePathArgs(args[1:], false)
+		path, rest, err := a.takeMethod(args[1:])
 		if err != nil {
 			return err
 		}
-		result, err := a.pathFor(opts).Ping(ctx, target, opts.Count, opts.ProbeTimeout)
+		target, opts, err := parsePathArgs(rest, false)
+		if err != nil {
+			return err
+		}
+		path.Family = opts.Family
+		result, err := path.Ping(ctx, target, opts.Count, opts.ProbeTimeout)
 		if err != nil {
 			return err
 		}
@@ -879,7 +884,7 @@ Usage:
   nuntius show <name> [--json]
   nuntius diff <from> <to> [--json]
   nuntius doctor <host|host:port|url> [--json] [--timeout 15s]
-  nuntius ping <host> [-4|-6] [--count 4] [--probe-timeout 2s] [--json]
+  nuntius ping <host> [-4|-6] [--count 4] [--probe-timeout 2s] [--method command|native] [--json]
   nuntius trace <host> [-4|-6] [--max-hops 20] [--probe-timeout 2s] [--save [--name NAME]] [--json]
   nuntius trace diff <id|name> <id|name> [--json]
   nuntius traces [show|remove <id|name>] [--limit 10] [--json]

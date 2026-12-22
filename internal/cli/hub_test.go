@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"regexp"
 	"strings"
 	"sync"
@@ -119,6 +121,55 @@ func TestUntimedCommands(t *testing.T) {
 	} {
 		if got := untimed(strings.Fields(line)); got != want {
 			t.Errorf("%s: %v", line, got)
+		}
+	}
+}
+
+func TestHubDashboard(t *testing.T) {
+	d := newDevice(t, hostState("linux", "amd64", 1500, time.Now()))
+	d.run(t, "hub", "init")
+	if err := d.fail(t, "hub", "serve", "--listen", "127.0.0.1:0", "--no-enroll", "--web", "0.0.0.0:0"); !strings.Contains(err.Error(), "no sign-in") {
+		t.Fatal(err)
+	}
+	var output safeBuffer
+	d.App.err = &output
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- d.App.Run(ctx, []string{"hub", "serve", "--listen", "127.0.0.1:0", "--no-enroll", "--web", "127.0.0.1:0"})
+	}()
+	address := regexp.MustCompile(`dashboard +(http://\S+) \(this machine only\)\n`)
+	var match []string
+	for deadline := time.Now().Add(10 * time.Second); match == nil && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		match = address.FindStringSubmatch(output.String())
+	}
+	if match == nil {
+		t.Fatal("no dashboard: " + output.String())
+	}
+	response, err := http.Get(match[1] + "/api/v1/devices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if body, _ := io.ReadAll(response.Body); string(body) != `{"devices":[]}` {
+		t.Fatalf("%d %s", response.StatusCode, body)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWebAddress(t *testing.T) {
+	for line, want := range map[string]string{
+		"--web":                        "--web=127.0.0.1:8745",
+		"--web --no-enroll":            "--web=127.0.0.1:8745 --no-enroll",
+		"--web 127.0.0.1:1 --listen x": "--web 127.0.0.1:1 --listen x",
+		"--web=127.0.0.1:1":            "--web=127.0.0.1:1",
+		"--no-enroll":                  "--no-enroll",
+	} {
+		if got := strings.Join(webAddress(strings.Fields(line)), " "); got != want {
+			t.Errorf("%s: %s", line, got)
 		}
 	}
 }

@@ -6,19 +6,23 @@ import (
 	"fmt"
 	"net"
 	"os/user"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/history"
 	"nuntius/internal/hub"
 	"nuntius/internal/pki"
+	"nuntius/internal/web"
 )
 
 const hubUsage = `usage:
   nuntius hub init [--host NAME[,NAME]] [--certificate-days 90]
   nuntius hub hosts [NAME[,NAME]]
   nuntius hub code [NAME] [--group G] [--ttl 10m] | --node DEVICE [--ttl 10m]
-  nuntius hub serve [--listen ADDR] [--enroll-listen ADDR | --no-enroll] [--allow-remote]
+  nuntius hub serve [--listen ADDR] [--enroll-listen ADDR | --no-enroll] [--allow-remote] [--web [ADDR]]
   nuntius hub nodes
   nuntius hub revoke <device> [--yes]
   nuntius hub audit [--limit 20]`
@@ -123,13 +127,35 @@ func (a *App) hubCode(ctx context.Context, args []string, jsonMode bool) error {
 	return nil
 }
 
+// webAddress lets --web stand alone and fills in the default address.
+func webAddress(args []string) []string {
+	i := slices.Index(args, "--web")
+	if i < 0 || i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		return args
+	}
+	args = slices.Clone(args)
+	args[i] += "=" + web.DefaultListen
+	return args
+}
+
+// dashboard returns nil unless it was asked for.
+func (a *App) dashboard(address string) (*web.Server, error) {
+	if address == "" {
+		return nil, nil
+	}
+	return web.New(web.Options{
+		Listen: address, Devices: web.HubDevices{Store: a.hub}, Log: a.err,
+		History: web.NewHubHistory(history.New(filepath.Join(a.root, "hub", "history"))),
+	})
+}
+
 func (a *App) hubServe(ctx context.Context, args []string, _ bool) error {
-	o, err := parseOptions(args, []string{"--listen", "--enroll-listen"}, []string{"--no-enroll", "--allow-remote"})
+	o, err := parseOptions(webAddress(args), []string{"--listen", "--enroll-listen", "--web"}, []string{"--no-enroll", "--allow-remote"})
 	if err != nil {
 		return err
 	}
 	if len(o.args) != 0 || o.flags["--no-enroll"] && o.values["--enroll-listen"] != "" {
-		return errors.New("usage: nuntius hub serve [--listen ADDR] [--enroll-listen ADDR | --no-enroll] [--allow-remote]")
+		return errors.New("usage: nuntius hub serve [--listen ADDR] [--enroll-listen ADDR | --no-enroll] [--allow-remote] [--web [ADDR]]")
 	}
 	options := hub.Options{Store: a.hub, Listen: hub.DefaultListen, EnrollListen: hub.DefaultEnrollListen, AllowRemote: o.flags["--allow-remote"], Log: a.err}
 	if value := o.values["--listen"]; value != "" {
@@ -149,13 +175,33 @@ func (a *App) hubServe(ctx context.Context, args []string, _ bool) error {
 	if err != nil {
 		return err
 	}
+	dashboard, err := a.dashboard(o.values["--web"])
+	if err != nil {
+		return err
+	}
 	enroll := "closed"
 	if address := server.EnrollAddr(); address != nil {
 		enroll = address.String()
 	}
-	fmt.Fprintf(a.err, "Hub %s\n  reports     %s%s\n  enrollment  %s\nCtrl+C stops it.\n",
+	fmt.Fprintf(a.err, "Hub %s\n  reports     %s%s\n  enrollment  %s\n",
 		pki.Fingerprint(authority.Certificate), server.ReportAddr(), reachable(server.ReportAddr()), enroll)
-	return server.Run(ctx)
+	if dashboard != nil {
+		fmt.Fprintf(a.err, "  dashboard   http://%s (this machine only)\n", dashboard.Addr())
+	}
+	fmt.Fprintln(a.err, "Ctrl+C stops it.")
+	if dashboard == nil {
+		return server.Run(ctx)
+	}
+	// Neither part keeps running without the other.
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 2)
+	for _, run := range []func(context.Context) error{server.Run, dashboard.Run} {
+		go func() { done <- run(ctx) }()
+	}
+	err = <-done
+	stop()
+	return errors.Join(err, <-done)
 }
 
 func reachable(address net.Addr) string {

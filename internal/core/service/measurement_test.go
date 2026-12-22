@@ -144,7 +144,7 @@ func TestDeviceSeriesCountOnlyWhatWasMeasured(t *testing.T) {
 		measure(0, 5, dns(model.DNSAnswered), tcp(model.CheckFail, model.ReasonTimeout)),
 		measure(1, 900, dns(model.DNSTimeout), tcp(model.CheckFail, model.ReasonNotResolved)),
 		measure(2, 5, dns(model.DNSTimeout), tcp(model.CheckFail, model.ReasonNoFamily)),
-	})
+	}, false)
 	names := series["dns:A"]
 	if len(names.Points) != 3 || names.Points[0].RTTMS == nil || names.Points[1].RTTMS != nil {
 		t.Fatalf("a timeout has no duration, only a loss: %+v", names.Points)
@@ -180,6 +180,14 @@ func TestFailedDNSAnswersAreNotRanked(t *testing.T) {
 		if d := got.Metrics[0].Difference; d != nil && d.Lower == deviceB.ID {
 			t.Errorf("%s: the failing device has the lower median (%+.0f ms) and loss %+.0f", outcome, *d.MedianMS, d.LossPercent)
 		}
+	}
+}
+
+// DNS times do not depend on the family that ping used afterwards.
+func TestDNSComparedAcrossAddressFamilies(t *testing.T) {
+	got := CompareTarget("nas", measuredFrom, deviceA, deviceB, repeated(8, measuredFrom, time.Minute, model.IPv4, dnsResult(model.DNSAnswered, 5)), repeated(8, measuredFrom, time.Minute, model.IPv6, dnsResult(model.DNSAnswered, 105)))
+	if len(got.Metrics) == 0 || got.Metrics[0].Difference == nil {
+		t.Errorf("no DNS comparison: reason %s", got.Reason)
 	}
 }
 
@@ -220,5 +228,27 @@ func TestEveryReasonAndOutcomeRoundTrips(t *testing.T) {
 				t.Errorf("%s %s: %v", reason, outcome, err)
 			}
 		}
+	}
+}
+
+// Times to IPv4 and IPv6 addresses differ for reasons of their own.
+func TestAddressFamiliesStayApart(t *testing.T) {
+	ping := func(int) []model.MeasuredCheck {
+		return []model.MeasuredCheck{{Check: "ping", Status: model.CheckPass, Ping: &model.MeasuredPing{RTTMS: []float64{1, 1}}}}
+	}
+	both := append(repeated(8, measuredFrom, time.Minute, model.IPv4, ping), repeated(8, measuredFrom, time.Minute, model.IPv6, ping)...)
+	got := CompareTarget("nas", measuredFrom, deviceA, deviceB, repeated(8, measuredFrom, time.Minute, model.IPv4, ping), both)
+	if len(got.Metrics) != 2 || got.Metrics[0].Metric != "ping (ipv4)" || !got.Metrics[0].Comparable || got.Metrics[1].Metric != "ping (ipv6)" || got.Metrics[1].Reason != model.SeriesNoData {
+		t.Fatalf("%+v", got.Metrics)
+	}
+}
+
+// A result without a known clock could lie outside the common time.
+func TestResultsWithoutClockAreLeftOut(t *testing.T) {
+	right := repeated(8, measuredFrom, time.Minute, "", dnsResult(model.DNSAnswered, 5))
+	right[3].Clock = nil
+	got := CompareTarget("nas", measuredFrom, deviceA, deviceB, repeated(8, measuredFrom, time.Minute, "", dnsResult(model.DNSAnswered, 5)), right)
+	if len(got.Metrics) != 1 || !got.Metrics[0].Comparable || got.Metrics[0].B.Used != got.Metrics[0].A.Used-1 {
+		t.Fatalf("%+v", got.Metrics)
 	}
 }

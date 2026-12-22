@@ -230,7 +230,7 @@ var seriesReasons = map[string]string{
 	model.SeriesClockUnknown:   "the clock difference to the hub is not known yet",
 	model.SeriesNoOverlap:      "the devices did not measure at the same time",
 	model.SeriesTooFewSamples:  "too few results from the time in which both measured",
-	model.SeriesDifferentHosts: "the target name stands for different hosts or address families",
+	model.SeriesDifferentHosts: "the target name stands for different hosts",
 	model.SeriesInvalid:        "the stored results are not valid",
 }
 

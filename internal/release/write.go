@@ -69,11 +69,11 @@ func Sign(dir, key string) error {
 		return err
 	}
 	output, err := exec.Command("ssh-keygen", "-l", "-f", key).CombinedOutput()
-	print := fingerprint.Find(output)
-	if err != nil || print == nil {
+	name := fingerprint.Find(output)
+	if err != nil || name == nil {
 		return fmt.Errorf("cannot read the signing key: %s", strings.TrimSpace(string(output)))
 	}
-	r.Provenance.Signature = Signature{Status: Signed, Key: string(print)}
+	r.Provenance.Signature = Signature{Status: Signed, Key: string(name)}
 	provenance, err := r.Provenance.Encode()
 	if err != nil {
 		return err

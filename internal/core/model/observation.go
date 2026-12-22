@@ -73,7 +73,8 @@ type ObservationSource struct {
 }
 
 // ObservedLink uses a generated reference such as "ethernet-1" because real
-// interface names can embed a MAC address or a personal label.
+// interface names can embed a MAC address or a personal label. MTU is 0 when
+// the platform reports no limit, as Windows does for loopback.
 type ObservedLink struct {
 	Ref  string   `json:"ref"`
 	Kind LinkKind `json:"kind"`

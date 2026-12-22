@@ -98,3 +98,16 @@ func TestCaptureNeedsRegistration(t *testing.T) {
 		t.Fatal("capture created an identity")
 	}
 }
+
+// Windows reports the loopback MTU as 0xFFFFFFFF, which net.Interface turns into -1.
+func TestUnlimitedMTUSurvivesExchange(t *testing.T) {
+	state := sampleState()
+	state.Interfaces[0].MTU = -1
+	data, err := EncodeObservation(BuildObservation(NewID("node"), state, LinkFacts{Kinds: sampleKinds}, model.DetailBasic))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o, err := DecodeObservation(data); err != nil || o.Links[0].MTU != 0 {
+		t.Fatal(o.Links, err)
+	}
+}

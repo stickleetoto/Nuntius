@@ -78,7 +78,7 @@ func BuildObservation(nodeID string, state model.NetworkState, facts LinkFacts, 
 		counts[kind]++
 		ref := fmt.Sprintf("%s-%d", kind, counts[kind])
 		refs[iface.Name] = ref
-		o.Links = append(o.Links, model.ObservedLink{Ref: ref, Kind: kind, Up: hasFlag(iface.Flags, "up"), MTU: iface.MTU})
+		o.Links = append(o.Links, model.ObservedLink{Ref: ref, Kind: kind, Up: hasFlag(iface.Flags, "up"), MTU: max(iface.MTU, 0)})
 	}
 
 	unavailable := unavailableCategories(state)

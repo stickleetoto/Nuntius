@@ -59,10 +59,10 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
       - name: Standard library only
         run: test ! -e go.sum
-      - name: Cross-build six targets
+      - name: Cross-build eight targets
         run: |
-          for target in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-            export GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0
+          for target in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 linux/386 linux/arm; do
+            export GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 GOARM=7
             go vet ./...
             go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/$GOOS-$GOARCH" ./cmd/nuntius
           done

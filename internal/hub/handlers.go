@@ -275,7 +275,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 // the secret, which has 160 random bits.
 func findCode(codes []model.EnrollmentCode, text string, now time.Time) (*model.EnrollmentCode, error) {
 	const message = "the enrollment code is not valid; it may have expired or been used"
-	secret, _, err := ParseCode(text)
+	secret, _, err := hubapi.ParseCode(text)
 	if err != nil {
 		return nil, refusal{"unknown_code", message}
 	}

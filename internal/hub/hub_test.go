@@ -105,7 +105,7 @@ func (h *testHub) enroll(code, id string) (*testDevice, int, string) {
 	h.t.Helper()
 	key, _ := pki.NewKey()
 	request, _ := pki.NewRequest(key)
-	_, fingerprint, err := ParseCode(code)
+	_, fingerprint, err := hubapi.ParseCode(code)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestCodeWorksOnce(t *testing.T) {
 	}
 	entries, _ := h.store.Audit(ctx, 1000)
 	text, _ := json.Marshal(entries)
-	secret, _, _ := ParseCode(code)
+	secret, _, _ := hubapi.ParseCode(code)
 	if strings.Contains(string(text), secret) {
 		t.Fatal("audit trail contains the code")
 	}

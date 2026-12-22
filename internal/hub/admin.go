@@ -17,6 +17,7 @@ import (
 	"nuntius/internal/core/model"
 	"nuntius/internal/core/port"
 	"nuntius/internal/core/service"
+	"nuntius/internal/hubapi"
 	"nuntius/internal/pki"
 	"nuntius/internal/storage/hubstore"
 )
@@ -26,7 +27,6 @@ const (
 	MaxCodeLifetime     = 24 * time.Hour
 	DefaultCertDays     = 90
 
-	codePrefix = "nuntius1"
 	// keptCodes limits how many finished codes stay for reference.
 	keptCodes = 100
 )
@@ -176,16 +176,7 @@ func (a Admin) CreateCode(ctx context.Context, o CodeOptions) (string, model.Enr
 		return "", none, err
 	}
 	err = a.audit(ctx, model.AuditEntry{Action: ActionCode, NodeID: code.NodeID, Reason: "code:" + code.ID})
-	return strings.Join([]string{codePrefix, secret, pki.Fingerprint(authority.Certificate)}, "."), code, err
-}
-
-// ParseCode splits a code into its secret and the hub's fingerprint.
-func ParseCode(code string) (secret, fingerprint string, err error) {
-	parts := strings.Split(strings.TrimSpace(code), ".")
-	if len(parts) != 3 || parts[0] != codePrefix || len(parts[1]) != 27 || len(parts[2]) != 43 {
-		return "", "", errors.New("this is not a Nuntius enrollment code")
-	}
-	return parts[1], parts[2], nil
+	return hubapi.FormatCode(secret, pki.Fingerprint(authority.Certificate)), code, err
 }
 
 func codeDigest(secret string) string {

@@ -81,7 +81,8 @@ func TestHubAndAgentCommands(t *testing.T) {
 	if strings.Contains(pi.out.String()+pi.err.String(), code) {
 		t.Fatal("code was printed")
 	}
-	pi.run(t, "agent", "run", "--once")
+	// The command timeout must not cut off a long queue.
+	pi.run(t, "agent", "run", "--once", "--timeout", "1ns")
 	if text := pi.run(t, "agent", "status"); !strings.Contains(text, `"pi" at`) || !strings.Contains(text, "Waiting to be sent: 0") {
 		t.Fatal(text)
 	}
@@ -114,8 +115,8 @@ func TestHubAndAgentCommands(t *testing.T) {
 
 func TestUntimedCommands(t *testing.T) {
 	for line, want := range map[string]bool{
-		"mcp": true, "watch": true, "hub serve": true, "agent run": true, "agent run --interval 5m": true, "agent enroll hub": true,
-		"agent run --once": false, "agent status": false, "hub": false, "info": false,
+		"mcp": true, "watch": true, "hub serve": true, "agent run": true, "agent run --once": true, "agent enroll hub": true,
+		"agent status": false, "hub": false, "info": false,
 	} {
 		if got := untimed(strings.Fields(line)); got != want {
 			t.Errorf("%s: %v", line, got)

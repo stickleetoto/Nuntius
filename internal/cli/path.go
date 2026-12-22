@@ -111,7 +111,7 @@ func (a *App) printStats(stats *model.QualityStats) {
 	for _, line := range []struct {
 		name string
 		s    model.Statistic
-	}{{"median", stats.MedianMS}, {"p95", stats.P95MS}} {
+	}{{"jitter", stats.JitterMS}, {"median", stats.MedianMS}, {"p95", stats.P95MS}} {
 		if line.s.Value == nil {
 			fmt.Fprintf(a.out, "%-6s not available: %s, got %d\n", line.name, line.s.Reason, line.s.Samples)
 			continue

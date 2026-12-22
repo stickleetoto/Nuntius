@@ -677,7 +677,7 @@ func (a *App) printPing(p model.PingResult, jsonMode bool) error {
 		fmt.Fprintln(a.out, "Stopped early: the time limit was reached.")
 	}
 	if p.Received > 0 {
-		fmt.Fprintf(a.out, "RTT  min %.2fms  avg %.2fms  max %.2fms  jitter %.2fms\n", p.MinMS, p.AvgMS, p.MaxMS, p.JitterMS)
+		fmt.Fprintf(a.out, "RTT  min %.2fms  avg %.2fms  max %.2fms\n", p.MinMS, p.AvgMS, p.MaxMS)
 	}
 	a.printStats(p.Stats)
 	return nil
@@ -709,7 +709,12 @@ func (a *App) printPath(p model.PathReport, jsonMode bool) error {
 	}
 	fmt.Fprintf(a.out, "Nuntius Path: %s\nOverall: %s\n\n", p.Target, strings.ToUpper(p.Overall))
 	if p.Ping != nil {
-		fmt.Fprintf(a.out, "Quality  loss %s  avg %.2fms  jitter %.2fms\n", lossText(*p.Ping), p.Ping.AvgMS, p.Ping.JitterMS)
+		fmt.Fprintf(a.out, "Quality  loss %s", lossText(*p.Ping))
+		if p.Ping.Received > 0 {
+			fmt.Fprintf(a.out, "  avg %.2fms", p.Ping.AvgMS)
+		}
+		fmt.Fprintln(a.out)
+		a.printStats(p.Ping.Stats)
 	}
 	if p.Trace != nil {
 		fmt.Fprintf(a.out, "Route    hops %d  reached=%t\n", len(p.Trace.Hops), p.Trace.Reached)

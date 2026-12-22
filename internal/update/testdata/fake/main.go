@@ -41,7 +41,12 @@ func report(ctx context.Context, _ io.Writer) error {
 	if mode == "no-service" {
 		return errors.New("cannot start")
 	}
-	file, err := os.OpenFile(filepath.Join(os.Getenv("NUNTIUS_HOME"), "reports"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	// An agent may write only to its own folders.
+	dir := filepath.Join(os.Getenv("NUNTIUS_HOME"), "agent")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(filepath.Join(dir, "reports"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}

@@ -438,7 +438,7 @@ func (p *processes) Status(_ context.Context, role string) (osservice.Status, er
 
 func reports(t *testing.T, home string) []string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(home, "reports"))
+	data, err := os.ReadFile(filepath.Join(home, "agent", "reports"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +455,7 @@ func withService(t *testing.T) (Updater, *processes) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if _, err := os.Stat(filepath.Join(u.Home, "reports")); err == nil {
+		if _, err := os.Stat(filepath.Join(u.Home, "agent", "reports")); err == nil {
 			return u, service
 		}
 		if time.Now().After(deadline) {

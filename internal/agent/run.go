@@ -37,8 +37,11 @@ const (
 type Agent struct {
 	Store   *Store
 	Capture func(context.Context) (model.Observation, error)
-	Log     io.Writer
-	Now     func() time.Time
+	// Checks names approved targets. Check runs one of them.
+	Checks []string
+	Check  func(ctx context.Context, name string) (model.CheckReport, error)
+	Log    io.Writer
+	Now    func() time.Time
 
 	interval time.Duration
 	// Tests shorten these.
@@ -97,6 +100,7 @@ func (a *Agent) prepare(ctx context.Context, interval time.Duration) (func(), er
 		a.report = Report{}
 	}
 	a.report.IntervalSeconds, a.report.Refused = int(interval/time.Second), false
+	a.report.Checks = a.Checks
 	return func() {
 		if a.client != nil {
 			a.client.CloseIdleConnections()
@@ -114,6 +118,9 @@ func (a *Agent) Once(ctx context.Context, interval time.Duration) error {
 	}
 	defer release()
 	captured := a.capture(ctx)
+	for _, name := range a.Checks {
+		captured = errors.Join(captured, a.save(ctx, a.startCheck(ctx, name)))
+	}
 	for {
 		more, sent := a.deliver(ctx)
 		a.finish(errors.Join(captured, sent))
@@ -133,6 +140,14 @@ func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
 		return err
 	}
 	defer release()
+	var check *runningCheck
+	ctx, stop := context.WithCancel(ctx)
+	defer func() {
+		stop()
+		if check != nil {
+			<-check.done // no probe may outlive the agent
+		}
+	}()
 	// Devices that start together, for example after a power failure, spread out.
 	if err := a.sleep(ctx, rand.N(min(interval, maxStartDelay))); err != nil {
 		return nil
@@ -141,12 +156,23 @@ func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
 	var nextCapture, nextSend time.Time
 	// Each error stays in the status until the next attempt of its kind.
 	var captured, sent error
+	round := checkRound{next: len(a.Checks)}
 	failures := 0
 	for {
+		if check != nil && check.over() {
+			round.add(a.save(ctx, check))
+			if check = nil; round.next == len(a.Checks) {
+				round.finish(a.clock())
+				if sent == nil {
+					nextSend = a.clock()
+				}
+			}
+		}
 		now := a.clock()
 		if !now.Before(nextCapture) {
 			captured = a.capture(ctx)
 			nextCapture = now.Add(jitter(interval))
+			round.start(now, len(a.Checks))
 		}
 		if !now.Before(nextSend) {
 			// One batch at a time, so a long backlog does not hold up observing.
@@ -165,16 +191,23 @@ func (a *Agent) Run(ctx context.Context, interval time.Duration) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		a.finish(errors.Join(captured, sent))
+		a.finish(errors.Join(captured, sent, round.last))
 		var refused *RefusedError
 		if errors.As(sent, &refused) {
 			return refused
+		}
+		waiting := ctx
+		if check == nil && round.next < len(a.Checks) {
+			check = a.startCheck(ctx, a.Checks[round.next])
+		}
+		if check != nil {
+			waiting = check.finished
 		}
 		wake := nextCapture
 		if nextSend.Before(wake) {
 			wake = nextSend
 		}
-		if a.sleep(ctx, wake.Sub(a.clock())) != nil {
+		if a.sleep(waiting, wake.Sub(a.clock())) != nil && (check == nil || !check.over() || ctx.Err() != nil) {
 			return nil
 		}
 	}
@@ -230,9 +263,9 @@ func (a *Agent) capture(ctx context.Context) error {
 		err = a.Store.enqueue(ctx, observation, a.Now())
 	}
 	if err != nil {
-		return fmt.Errorf("observation: %w", err)
+		err = fmt.Errorf("observation: %w", err)
 	}
-	return nil
+	return err
 }
 
 // deliver sends the next batch, oldest first, and reports whether more waits.
@@ -268,7 +301,11 @@ func (a *Agent) deliver(ctx context.Context) (more bool, err error) {
 			a.singly = len(sent)
 			return true, nil
 		}
-		a.reject(err.Error())
+		reason := err.Error()
+		if isMeasurement(sent[0]) {
+			reason = oldHub // it counts observations only and finds none
+		}
+		a.reject(reason)
 		err = a.Store.queue().Remove(sent[0])
 	}
 	if refused(err) {
@@ -300,7 +337,7 @@ func (a *Agent) refuse(err error) error {
 func (a *Agent) reject(reason string) {
 	a.report.Rejected++
 	a.report.LastRejection = reason
-	a.log.Printf("hub rejected an observation: %s", reason)
+	a.log.Printf("hub rejected an entry: %s", reason)
 }
 
 // connect reads the credentials every time, because enrollment is a separate
@@ -320,6 +357,9 @@ func (a *Agent) connect() (tls.Certificate, error) {
 	}
 	if a.client != nil {
 		a.client.CloseIdleConnections()
+	}
+	if a.used.Authority != "" && credentials.Authority != a.used.Authority {
+		a.report.Clock = nil // it belongs to another hub
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(authority)
@@ -384,20 +424,30 @@ func (a *Agent) sendBatch(ctx context.Context, keys []records.Key) ([]records.Ke
 			break
 		}
 		batch = append(batch, key)
-		request.Observations = append(request.Observations, raw)
+		if isMeasurement(key) {
+			request.Measurements = append(request.Measurements, raw)
+		} else {
+			request.Observations = append(request.Observations, raw)
+		}
 	}
 	if len(batch) == 0 {
 		return nil, nil
 	}
-	request.SentAt = a.Now().UTC()
+	started := time.Now()
+	request.SentAt, request.Clock = a.Now().UTC(), a.report.Clock
 	var answer hubapi.ReportResponse
 	if err := call(ctx, a.client, a.used.Hub, hubapi.PathReport, request, &answer); err != nil {
 		return batch, err
 	}
-	if len(answer.Results) != len(batch) {
-		return batch, fmt.Errorf("hub confirmed %d of %d observations", len(answer.Results), len(batch))
+	if !answer.ReceivedAt.IsZero() {
+		clock := estimateClock(request.SentAt, time.Since(started), answer.ReceivedAt)
+		a.report.Clock = &clock
 	}
-	for i, result := range answer.Results {
+	results, err := resultsInOrder(batch, answer)
+	if err != nil {
+		return batch, err
+	}
+	for i, result := range results {
 		switch result.Status {
 		case hubapi.Stored, hubapi.Duplicate:
 		case hubapi.Rejected:

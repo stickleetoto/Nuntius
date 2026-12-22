@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"nuntius/internal/core/model"
@@ -34,64 +36,188 @@ type Dependencies struct {
 	Path        service.PathService
 	Nodes       service.NodeService
 	Comparisons service.ComparisonService
+	Traces      service.TraceService
+	Checks      service.CheckService
 	// HubNodes is nil when this server has no access to a hub.
 	HubNodes func(context.Context) ([]model.HubNodeStatus, error)
 	Timeout  time.Duration
 }
 
-type Server struct{ deps Dependencies }
+// afterInput bounds the work that is left when the input ends. It is longer than
+// any single tool may run.
+const afterInput = 3 * time.Minute
+
+type Server struct {
+	deps       Dependencies
+	afterInput time.Duration
+}
 
 func New(deps Dependencies) *Server {
 	if deps.Timeout <= 0 {
 		deps.Timeout = 15 * time.Second
 	}
-	return &Server{deps: deps}
+	return &Server{deps: deps, afterInput: afterInput}
 }
 
 func (s *Server) RunStdio(ctx context.Context) error { return s.Serve(ctx, os.Stdin, os.Stdout) }
 
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	work, stopWork := context.WithCancel(ctx)
+	defer stopWork()
+	calls := make(chan pending, maxWaiting)
+	var readErr error
+	go func() {
+		defer close(calls)
+		readErr = read(work, in, calls, func() { time.AfterFunc(s.afterInput, stopWork) })
+	}()
 	enc := json.NewEncoder(out)
-	for scanner.Scan() {
+	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		default:
+		case next, open := <-calls:
+			if !open {
+				if readErr == nil && work.Err() != nil && ctx.Err() == nil {
+					return fmt.Errorf("the input ended and its requests did not finish within %s", s.afterInput)
+				}
+				return readErr
+			}
+			answer := next.answer
+			if answer == nil {
+				answer = s.serve(next)
+			}
+			if answer == nil {
+				continue
+			}
+			if err := enc.Encode(answer); err != nil {
+				return err
+			}
 		}
+	}
+}
+
+// serve returns nil for a request that the client cancelled.
+func (s *Server) serve(next pending) *response {
+	defer next.cancel()
+	if next.ctx.Err() != nil {
+		return nil
+	}
+	out := s.handle(next.ctx, next.request)
+	if next.ctx.Err() != nil {
+		return nil
+	}
+	return &out
+}
+
+// maxWaiting bounds the requests that are read ahead of the running one.
+const maxWaiting = 16
+
+// pending is one request to run, or an answer that is ready.
+type pending struct {
+	request request
+	ctx     context.Context
+	cancel  context.CancelFunc
+	answer  *response
+}
+
+// read runs beside the tools, so that a cancel message reaches the request that
+// is running. The end of the input does not cancel anything: a script may
+// write its requests, close the pipe and wait for the answers. ended is called
+// then, so that the work cannot go on for long after a client that is gone.
+func read(ctx context.Context, in io.Reader, calls chan<- pending, ended func()) error {
+	in = endReader{in, sync.OnceFunc(ended)}
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	open := map[any]pending{}
+	send := func(next pending) bool {
+		select {
+		case calls <- next:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	refuse := func(id any, code int, message string) bool {
+		answer := errorResponse(id, code, message)
+		return send(pending{answer: &answer})
+	}
+	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
 		var req request
 		if err := json.Unmarshal([]byte(line), &req); err != nil {
-			if err := enc.Encode(errorResponse(nil, -32700, "parse error")); err != nil {
-				return err
+			if !refuse(nil, -32700, "parse error") {
+				return nil
 			}
 			continue
 		}
 		if req.JSONRPC != "2.0" || req.Method == "" {
-			if req.ID != nil {
-				if err := enc.Encode(errorResponse(req.ID, -32600, "invalid request")); err != nil {
-					return err
-				}
+			if req.ID != nil && !refuse(req.ID, -32600, "invalid request") {
+				return nil
 			}
 			continue
 		}
 		// Notifications never receive a response.
 		if req.ID == nil {
+			var params struct {
+				RequestID any `json:"requestId"`
+			}
+			if req.Method == "notifications/cancelled" && json.Unmarshal(req.Params, &params) == nil && isID(params.RequestID) {
+				if running, ok := open[params.RequestID]; ok {
+					running.cancel()
+				}
+			}
 			continue
 		}
-		response := s.handle(ctx, req)
-		if err := enc.Encode(response); err != nil {
-			return err
+		if !isID(req.ID) {
+			if !refuse(nil, -32600, "invalid request: id must be a string or a number") {
+				return nil
+			}
+			continue
+		}
+		for id, earlier := range open {
+			if earlier.ctx.Err() != nil {
+				delete(open, id)
+			}
+		}
+		next := pending{request: req}
+		next.ctx, next.cancel = context.WithCancel(ctx)
+		if _, taken := open[req.ID]; !taken {
+			open[req.ID] = next
+		}
+		if !send(next) {
+			return nil
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return err
+	return scanner.Err()
+}
+
+// endReader reports the end of the input at once, even when the requests before
+// it still wait for their turn.
+type endReader struct {
+	io.Reader
+	ended func()
+}
+
+func (r endReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil {
+		r.ended()
 	}
-	return nil
+	return n, err
+}
+
+// isID reports whether v can be a map key. MCP allows strings and numbers.
+func isID(v any) bool {
+	switch v.(type) {
+	case string, float64:
+		return true
+	}
+	return false
 }
 
 type request struct {
@@ -147,14 +273,14 @@ func (s *Server) handle(ctx context.Context, req request) response {
 }
 
 func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[string]any, error) {
-	var call struct {
+	var tool struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
 	}
-	if err := json.Unmarshal(raw, &call); err != nil {
+	if err := json.Unmarshal(raw, &tool); err != nil {
 		return nil, errors.New("invalid tools/call params")
 	}
-	if call.Name == "" {
+	if tool.Name == "" {
 		return nil, errors.New("tool name is required")
 	}
 	ctx, cancel := context.WithTimeout(parent, s.deps.Timeout)
@@ -162,19 +288,19 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 
 	var value any
 	var err error
-	switch call.Name {
+	switch tool.Name {
 	case "nuntius_env":
-		if len(call.Arguments) > 0 {
+		if len(tool.Arguments) > 0 {
 			return nil, errors.New("nuntius_env takes no arguments")
 		}
 		value, err = s.deps.Environment.Inspect(ctx, false)
 	case "nuntius_history":
-		for key, v := range call.Arguments {
+		for key, v := range tool.Arguments {
 			if key != "limit" || v == nil {
 				return nil, errors.New("nuntius_history accepts only an integer limit")
 			}
 		}
-		limit, argErr := optionalIntArg(call.Arguments, "limit", service.DefaultHistoryLimit)
+		limit, argErr := optionalIntArg(tool.Arguments, "limit", service.DefaultHistoryLimit)
 		if argErr != nil {
 			return nil, argErr
 		}
@@ -184,11 +310,15 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 		batches, readErr := s.deps.Watch.Recent(ctx, limit)
 		value, err = map[string]any{"batches": batches}, readErr
 	case "nuntius_nodes", "nuntius_node_observation", "nuntius_node_comparisons":
-		if value, err = s.callNodeTool(ctx, call.Name, call.Arguments); errors.As(err, new(argumentError)) {
+		if value, err = s.callNodeTool(ctx, tool.Name, tool.Arguments); errors.As(err, new(argumentError)) {
 			return nil, err
 		}
 	case "nuntius_hub_nodes":
-		if value, err = s.callHubTool(ctx, call.Name, call.Arguments); errors.As(err, new(argumentError)) {
+		if value, err = s.callHubTool(ctx, tool.Name, tool.Arguments); errors.As(err, new(argumentError)) {
+			return nil, err
+		}
+	case "nuntius_targets", "nuntius_check", "nuntius_traces", "nuntius_saved_trace", "nuntius_trace_diff":
+		if value, err = s.callCheckTool(ctx, tool.Name, tool.Arguments); errors.As(err, new(argumentError)) {
 			return nil, err
 		}
 	case "nuntius_info":
@@ -199,7 +329,7 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 			err = infoErr
 			break
 		}
-		switch call.Name {
+		switch tool.Name {
 		case "nuntius_dns":
 			value = state.DNS
 		case "nuntius_routes":
@@ -210,7 +340,7 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 			value = state.Connections
 		}
 	case "nuntius_snapshot":
-		name, argErr := stringArg(call.Arguments, "name")
+		name, argErr := stringArg(tool.Arguments, "name")
 		if argErr != nil {
 			return nil, argErr
 		}
@@ -218,109 +348,121 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 	case "nuntius_list_snapshots":
 		value, err = s.deps.Snapshot.List(ctx)
 	case "nuntius_show_snapshot":
-		name, argErr := stringArg(call.Arguments, "name")
+		name, argErr := stringArg(tool.Arguments, "name")
 		if argErr != nil {
 			return nil, argErr
 		}
 		value, err = s.deps.Snapshot.Load(ctx, name)
 	case "nuntius_diff":
-		from, argErr := stringArg(call.Arguments, "from")
+		from, argErr := stringArg(tool.Arguments, "from")
 		if argErr != nil {
 			return nil, argErr
 		}
-		to, argErr := stringArg(call.Arguments, "to")
+		to, argErr := stringArg(tool.Arguments, "to")
 		if argErr != nil {
 			return nil, argErr
 		}
 		value, err = s.deps.Diff.Compare(ctx, from, to)
 	case "nuntius_doctor":
-		target, argErr := stringArg(call.Arguments, "target")
+		target, argErr := stringArg(tool.Arguments, "target")
 		if argErr != nil {
 			return nil, argErr
 		}
 		value, err = s.deps.Doctor.Diagnose(ctx, target)
 	case "nuntius_ping":
-		target, argErr := stringArg(call.Arguments, "target")
+		target, argErr := stringArg(tool.Arguments, "target")
 		if argErr != nil {
 			return nil, argErr
 		}
-		count, argErr := optionalIntArg(call.Arguments, "count", service.DefaultPingCount)
+		count, argErr := optionalIntArg(tool.Arguments, "count", service.DefaultPingCount)
 		if argErr != nil {
 			return nil, argErr
 		}
 		if count < 1 || count > 100 {
 			return nil, errors.New("argument \"count\" must be between 1 and 100")
 		}
-		timeoutMS, argErr := optionalIntArg(call.Arguments, "probe_timeout_ms", int(service.DefaultProbeTimeout/time.Millisecond))
+		timeoutMS, argErr := optionalIntArg(tool.Arguments, "probe_timeout_ms", int(service.DefaultProbeTimeout/time.Millisecond))
 		if argErr != nil {
 			return nil, argErr
 		}
 		if timeoutMS < 100 || timeoutMS > 30000 {
 			return nil, errors.New("argument \"probe_timeout_ms\" must be between 100 and 30000")
 		}
-		value, err = s.deps.Path.Ping(ctx, target, count, time.Duration(timeoutMS)*time.Millisecond)
+		path, argErr := s.pathFor(tool.Arguments)
+		if argErr != nil {
+			return nil, argErr
+		}
+		value, err = path.Ping(ctx, target, count, time.Duration(timeoutMS)*time.Millisecond)
 	case "nuntius_trace":
-		target, argErr := stringArg(call.Arguments, "target")
+		target, argErr := stringArg(tool.Arguments, "target")
 		if argErr != nil {
 			return nil, argErr
 		}
-		maxHops, argErr := optionalIntArg(call.Arguments, "max_hops", service.DefaultMaxHops)
+		maxHops, argErr := optionalIntArg(tool.Arguments, "max_hops", service.DefaultMaxHops)
 		if argErr != nil {
 			return nil, argErr
 		}
 		if maxHops < 1 || maxHops > 64 {
 			return nil, errors.New("argument \"max_hops\" must be between 1 and 64")
 		}
-		timeoutMS, argErr := optionalIntArg(call.Arguments, "probe_timeout_ms", int(service.DefaultProbeTimeout/time.Millisecond))
+		timeoutMS, argErr := optionalIntArg(tool.Arguments, "probe_timeout_ms", int(service.DefaultProbeTimeout/time.Millisecond))
 		if argErr != nil {
 			return nil, argErr
 		}
 		if timeoutMS < 100 || timeoutMS > 30000 {
 			return nil, errors.New("argument \"probe_timeout_ms\" must be between 100 and 30000")
 		}
-		value, err = s.deps.Path.Trace(ctx, target, maxHops, time.Duration(timeoutMS)*time.Millisecond)
-	case "nuntius_path":
-		target, argErr := stringArg(call.Arguments, "target")
+		path, argErr := s.pathFor(tool.Arguments)
 		if argErr != nil {
 			return nil, argErr
 		}
-		count, argErr := optionalIntArg(call.Arguments, "count", service.DefaultPingCount)
+		value, err = path.Trace(ctx, target, maxHops, time.Duration(timeoutMS)*time.Millisecond)
+	case "nuntius_path":
+		target, argErr := stringArg(tool.Arguments, "target")
+		if argErr != nil {
+			return nil, argErr
+		}
+		count, argErr := optionalIntArg(tool.Arguments, "count", service.DefaultPingCount)
 		if argErr != nil {
 			return nil, argErr
 		}
 		if count < 1 || count > 100 {
 			return nil, errors.New("argument \"count\" must be between 1 and 100")
 		}
-		maxHops, argErr := optionalIntArg(call.Arguments, "max_hops", service.DefaultMaxHops)
+		maxHops, argErr := optionalIntArg(tool.Arguments, "max_hops", service.DefaultMaxHops)
 		if argErr != nil {
 			return nil, argErr
 		}
 		if maxHops < 1 || maxHops > 64 {
 			return nil, errors.New("argument \"max_hops\" must be between 1 and 64")
 		}
-		timeoutMS, argErr := optionalIntArg(call.Arguments, "probe_timeout_ms", int(service.DefaultProbeTimeout/time.Millisecond))
+		timeoutMS, argErr := optionalIntArg(tool.Arguments, "probe_timeout_ms", int(service.DefaultProbeTimeout/time.Millisecond))
 		if argErr != nil {
 			return nil, argErr
 		}
 		if timeoutMS < 100 || timeoutMS > 30000 {
 			return nil, errors.New("argument \"probe_timeout_ms\" must be between 100 and 30000")
 		}
-		value, err = s.deps.Path.Inspect(ctx, target, count, maxHops, time.Duration(timeoutMS)*time.Millisecond)
+		path, argErr := s.pathFor(tool.Arguments)
+		if argErr != nil {
+			return nil, argErr
+		}
+		value, err = path.Inspect(ctx, target, count, maxHops, time.Duration(timeoutMS)*time.Millisecond)
 	case "nuntius_watch_once":
-		intervalMS, argErr := optionalIntArg(call.Arguments, "interval_ms", int(service.DefaultWatchInterval/time.Millisecond))
+		intervalMS, argErr := optionalIntArg(tool.Arguments, "interval_ms", int(service.DefaultWatchInterval/time.Millisecond))
 		if argErr != nil {
 			return nil, argErr
 		}
 		if intervalMS < int(service.MinWatchInterval/time.Millisecond) || intervalMS > 10000 {
 			return nil, fmt.Errorf("argument %q must be between %d and 10000", "interval_ms", int(service.MinWatchInterval/time.Millisecond))
 		}
-		categories, argErr := optionalStringSliceArg(call.Arguments, "categories")
+		categories, argErr := optionalStringSliceArg(tool.Arguments, "categories")
 		if argErr != nil {
 			return nil, argErr
 		}
 		value, err = s.deps.Watch.ObserveOnce(ctx, time.Duration(intervalMS)*time.Millisecond, categories)
 	default:
-		return nil, fmt.Errorf("unknown tool %q", call.Name)
+		return nil, fmt.Errorf("unknown tool %q", tool.Name)
 	}
 	if err != nil {
 		return map[string]any{
@@ -342,7 +484,7 @@ func (s *Server) callTool(parent context.Context, raw json.RawMessage) (map[stri
 func toolDefinitions() []map[string]any {
 	empty := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}
 	nameArg := objectSchema(map[string]any{"name": map[string]any{"type": "string", "description": "Snapshot name"}}, []string{"name"})
-	return append(append(nodeToolDefinitions(), hubToolDefinitions()...), []map[string]any{
+	return append(slices.Concat(nodeToolDefinitions(), hubToolDefinitions(), checkToolDefinitions()), []map[string]any{
 		{"name": "nuntius_env", "description": "Inspect local links, possible tunnels, proxy variable names and firewall status. Wi-Fi identifiers are omitted.", "inputSchema": empty},
 		{"name": "nuntius_history", "description": "Read the newest locally recorded watch batches. This does not start a watch.", "inputSchema": objectSchema(map[string]any{
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": service.MaxHistoryLimit, "default": service.DefaultHistoryLimit},
@@ -366,17 +508,20 @@ func toolDefinitions() []map[string]any {
 			"target":           map[string]any{"type": "string", "description": "Host or IP address"},
 			"count":            map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Echo probes (default 4)"},
 			"probe_timeout_ms": map[string]any{"type": "integer", "minimum": 100, "maximum": 30000, "description": "Timeout for each probe in milliseconds (default 2000)"},
+			"family":           familySchema,
 		}, []string{"target"})},
 		{"name": "nuntius_trace", "description": "Trace the network hop path to a host using the platform traceroute facility.", "inputSchema": objectSchema(map[string]any{
 			"target":           map[string]any{"type": "string", "description": "Host or IP address"},
 			"max_hops":         map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "Maximum hop count (default 20)"},
 			"probe_timeout_ms": map[string]any{"type": "integer", "minimum": 100, "maximum": 30000, "description": "Per-hop timeout in milliseconds (default 2000)"},
+			"family":           familySchema,
 		}, []string{"target"})},
 		{"name": "nuntius_path", "description": "Combine packet-loss/jitter measurement and hop tracing into one path-quality report.", "inputSchema": objectSchema(map[string]any{
 			"target":           map[string]any{"type": "string", "description": "Host or IP address"},
 			"count":            map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Echo probes (default 4)"},
 			"max_hops":         map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "Maximum hop count (default 20)"},
 			"probe_timeout_ms": map[string]any{"type": "integer", "minimum": 100, "maximum": 30000, "description": "Probe timeout in milliseconds (default 2000)"},
+			"family":           familySchema,
 		}, []string{"target"})},
 		{"name": "nuntius_watch_once", "description": "Capture network state twice and return changes observed across a short interval.", "inputSchema": objectSchema(map[string]any{
 			"interval_ms": map[string]any{"type": "integer", "minimum": 500, "maximum": 10000, "description": "Observation interval in milliseconds (default 2000)"},

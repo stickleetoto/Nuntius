@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,4 +70,52 @@ func BenchmarkReport(b *testing.B) {
 			}
 		})
 	}
+}
+
+// BenchmarkCompare reads one week of measurements of two devices, taken every
+// five minutes.
+func BenchmarkCompare(b *testing.B) {
+	const perDevice = 7 * 24 * 12
+	store := hubstore.New(b.TempDir())
+	if _, err := store.Init(ctx, hubstore.Config{CertificateDays: 90}); err != nil {
+		b.Fatal(err)
+	}
+	start := time.Now().Add(-perDevice * 5 * time.Minute)
+	if err := store.Update(ctx, func(state *hubstore.State) error {
+		for _, alias := range []string{"a", "b"} {
+			state.Nodes = append(state.Nodes, model.HubNode{Node: model.Node{ID: service.NewID("node"), Alias: alias}, State: model.HubNodeActive})
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	state, _ := store.State(ctx)
+	var saving sync.WaitGroup
+	for _, node := range state.Nodes {
+		saving.Add(1)
+		go func() {
+			defer saving.Done()
+			for i := range perDevice {
+				at, rtt := start.Add(time.Duration(i)*5*time.Minute), 1.5
+				report := model.CheckReport{Profile: "nas", Host: "nas.example", StartedAt: at, Checks: []model.ProfileCheck{
+					{Check: "dns", Status: model.CheckPass, DNS: &model.DNSComparison{Resolvers: []model.DNSResolverResult{{DNSResolver: model.DNSResolver{Source: model.ResolverSystem}, Answers: []model.DNSAnswer{{Type: model.DNSTypeA, Outcome: model.DNSAnswered, DurationMS: 2}}}}}},
+					{Check: "ping", Status: model.CheckPass, Ping: &model.PingResult{Sent: 1, Received: 1, Samples: []model.PingSample{{Success: true, RTT: model.RTT{RTTMS: &rtt}}}}},
+				}}
+				if _, err := store.SaveMeasurement(ctx, model.HubMeasurement{ReceivedAt: at, Clock: &model.ClockEstimate{ErrorMS: 5}, Measurement: service.BuildMeasurement(node.ID, report)}); err != nil {
+					b.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	saving.Wait()
+	b.Run("week", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			result, err := Compare(ctx, store, "a", "b", "nas", start)
+			if err != nil || len(result.Metrics) != 2 || !result.Metrics[0].Comparable {
+				b.Fatalf("%v %+v", err, result)
+			}
+		}
+	})
 }

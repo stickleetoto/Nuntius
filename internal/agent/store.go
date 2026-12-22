@@ -80,8 +80,12 @@ type Report struct {
 	LastSuccessAt   *time.Time `json:"last_success_at,omitempty"`
 	LastError       string     `json:"last_error,omitempty"`
 	Refused         bool       `json:"refused,omitempty"`
-	Rejected        int        `json:"rejected"`
-	LastRejection   string     `json:"last_rejection,omitempty"`
+	// Checks are the approved targets of the latest run.
+	Checks []string `json:"checks,omitempty"`
+	// Clock comes from the latest exchange with the hub.
+	Clock         *model.ClockEstimate `json:"clock,omitempty"`
+	Rejected      int                  `json:"rejected"`
+	LastRejection string               `json:"last_rejection,omitempty"`
 }
 
 // Store keeps the agent state below the Nuntius state root.
@@ -161,33 +165,37 @@ func (s *Store) removeStale() {
 
 func (s *Store) queue() records.Dir { return records.Dir{Path: s.path("queue"), Max: maxQueued} }
 
-// enqueue stores an observation before any attempt to send it. The oldest
-// entries make room when the queue is full.
 func (s *Store) enqueue(ctx context.Context, o model.Observation, now time.Time) error {
+	return s.enqueueEntry(ctx, o.ID, o, now)
+}
+
+// enqueueEntry stores an entry before any attempt to send it. The oldest
+// entries make room when the queue is full.
+func (s *Store) enqueueEntry(ctx context.Context, id string, entry any, now time.Time) error {
 	release, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	lost, err := s.insert(ctx, o, now)
+	lost, err := s.insert(ctx, id, entry, now)
 	s.uncounted = append(s.uncounted, lost...)
 	return errors.Join(err, s.countDropped())
 }
 
 // insert returns the entries that are gone afterwards. That is the new one if
 // it cannot be stored.
-func (s *Store) insert(ctx context.Context, o model.Observation, now time.Time) ([]records.Key, error) {
+func (s *Store) insert(ctx context.Context, id string, entry any, now time.Time) ([]records.Key, error) {
 	queue := s.queue()
 	at := now.UTC()
 	keys, err := queue.Keys()
 	if err != nil {
-		return []records.Key{{At: at, ID: o.ID}}, err
+		return []records.Key{{At: at, ID: id}}, err
 	}
 	if len(keys) > 0 && !at.After(keys[0].At) {
 		at = keys[0].At.Add(1) // keep the order when the clock is set back
 	}
-	added := records.Key{At: at, ID: o.ID}
-	result, err := queue.Add(ctx, added, o)
+	added := records.Key{At: at, ID: id}
+	result, err := queue.Add(ctx, added, entry)
 	removed := result.Removed
 	if err != nil && !result.Added && ctx.Err() == nil {
 		return []records.Key{added}, err

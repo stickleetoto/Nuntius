@@ -19,16 +19,16 @@
 0.7-08	PASS	`TestClassify`, `TestReportsAreStoredOnce`		4eb0edc
 0.7-09	PASS	`TestLimitsArePerDevice`, `TestByteLimit`, `TestConnectionsArePerDevice`, `TestEnrollmentLimits`		2a34e7c d9a3393
 0.7-10	PASS	`TestCodeWorksOnce`, `TestAuditSurvivesTornLine`		213d6e9 2a34e7c
-0.8-01	IN PROGRESS
-0.8-02	IN PROGRESS
-0.8-03	IN PROGRESS
-0.8-04	IN PROGRESS
-0.8-05	IN PROGRESS
-0.8-06	IN PROGRESS
-0.8-07	IN PROGRESS
-0.8-08	IN PROGRESS
-0.8-09	IN PROGRESS
-0.8-10	IN PROGRESS
+0.8-01	PASS	`TestCheckRunsOnlyRegisteredTargets`, `TestCheckRefusesResolvedGroupAddresses`	The hub has no message that starts a check
+0.8-02	PASS	`TestCheckTCPAndMissingFamily`, `TestFamilyOptionsReachEveryCommand`
+0.8-03	PASS	`TestParsePingOtherLanguages`, `TestPingRedirectIsNotAFailure`, `TestPingErrorFromTargetItself`	Languages other than Korean and English rest on written samples
+0.8-04	PASS	`TestTraceSaveAndDiff`, `TestDamagedTraceCanBeRemoved`
+0.8-05	PASS	`TestTraceSaveAndDiff`	the review tried 200,000 random routes
+0.8-06	PASS	`TestErrorWithoutQuestionIsNotATimeout`, `TestTruncatedAnswerWithoutTCPIsNotUnreachable`, `TestDNSAsksAtMostEightResolvers`
+0.8-07	PASS	`TestUnknownLossIsNotZero`	the review compared 600 random series with a separate Python calculation
+0.8-08	PASS	`TestSeriesWithGapsAreNotCompared`, `TestHubComparesTwoDevices`, `TestCompareDevicesWithDifferentClocks`
+0.8-09	PASS	`TestMeasurementsAlwaysHaveATimeLimit`, `TestProgramWaitsForASlot`, `TestCancelStopsMeasurement`, `TestCrashLeavesNoProcess`, `TestSlowChecksDoNotHoldUpReports`
+0.8-10	PASS		ADR 0003 measured on Windows, Linux and macOS. The macOS numbers come from GitHub runners and loopback only
 0.9-01	IN PROGRESS
 0.9-02	IN PROGRESS
 0.9-03	IN PROGRESS

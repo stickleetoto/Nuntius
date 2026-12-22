@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.8.0
+
+### Added
+
+- `target add|list|remove` registers hosts with the only checks that may run against them. `check <name>` runs them within a time budget.
+- `-4`, `-6` and `--family` for `ping`, `trace`, `path` and targets. A missing family is an error, never a silent fallback.
+- `trace --save`, `traces` and `trace diff` keep and compare routes. One inserted hop does not mark the later hops as changed, and hops without an answer are listed separately.
+- `dns compare` shows time and result per resolver and tells timeout, missing name, empty answer and server errors apart. `dns resolver` manages approved resolvers.
+- `agent run --check <target>` sends the results of approved targets to the hub, without resolved, router or resolver addresses. `hub compare <device> <device> <target>` compares two devices over their common time and corrects their clocks. When one device lost nearly everything it shows the difference in loss.
+- Jitter, median and p95 with their sample counts, or the reason why a value is missing.
+- `ping --method native` on Windows. Results name their `method`.
+- MCP tools `nuntius_targets`, `nuntius_check`, `nuntius_traces`, `nuntius_saved_trace` and `nuntius_trace_diff`. The ping, trace and path tools accept `family`.
+
+### Changed
+
+- At most four measurements run at the same time per device. With a read-only Nuntius directory, measurements warn and run without this limit.
+- `ping`, `trace` and `path` fail for a host name that does not resolve. Before, all samples were reported as lost.
+- `loss_percent` is `null` when no ping output was understood. It was 0 or 100.
+- The `error` texts of ping samples name the cause.
+- A registered name that resolves to a multicast, broadcast or unspecified address is not measured.
+- Human `ping` output shows jitter on its own line with its sample count.
+
+### Fixed
+
+- Windows `ping` replies such as "TTL expired" and "destination unreachable" were counted as successful, because the command exits with 0. `received`, `loss_percent` and `success` are now correct for them.
+- When the RTT could not be read, the run time of the command was reported as RTT. Such samples are now `unparsed` without an RTT.
+- `<1ms`, a true 0 ms and a missing reply are no longer mixed up. New fields: `status`, `rtt_below_ms`, `responder`.
+- Ping and traceroute output is read by structure, so other system languages work.
+- A probe that a timeout or Ctrl+C interrupted is no longer counted as loss. The result is marked `incomplete`.
+- MCP `notifications/cancelled` stops the running or waiting request. Closing the input still lets piped requests finish, for at most three minutes.
+- Closing the terminal (SIGHUP) stops running probes.
+- Stopping a measurement also ends the child processes of the system commands.
+
+### Compatibility
+
+- Existing CLI commands, JSON fields and MCP tools keep their names. No third-party dependency was added.
+
 ## 0.7.0
 
 ### Added

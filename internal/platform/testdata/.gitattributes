@@ -1,0 +1,2 @@
+# Captured tool output is compared byte for byte, including code page and line ends.
+*.txt -text

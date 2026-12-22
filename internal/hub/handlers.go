@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"regexp"
@@ -117,8 +118,8 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if n := len(request.Observations); n < 1 || n > hubapi.MaxBatch || request.SentAt.IsZero() {
-		replyError(w, http.StatusBadRequest, hubapi.CodeInvalid, fmt.Sprintf("a report needs sent_at and 1 to %d observations", hubapi.MaxBatch))
+	if n := len(request.Observations) + len(request.Measurements); n < 1 || n > hubapi.MaxBatch || request.SentAt.IsZero() {
+		replyError(w, http.StatusBadRequest, hubapi.CodeInvalid, fmt.Sprintf("a report needs sent_at and 1 to %d observations and measurements", hubapi.MaxBatch))
 		return
 	}
 	interval := min(max(time.Duration(request.IntervalSeconds)*time.Second, hubapi.MinInterval), hubapi.MaxInterval)
@@ -139,20 +140,72 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		stored, err := s.store.SaveReport(r.Context(), model.HubReport{
 			ReceivedAt: received, SentAt: request.SentAt.UTC(), IntervalSeconds: int(interval / time.Second), Observation: observation,
 		})
-		switch {
-		case errors.Is(err, port.ErrConflict):
-			response.Results = append(response.Results, hubapi.ReportResult{Status: hubapi.Rejected, Reason: "observation ID is already used"})
-		case err != nil:
+		result, err := saveResult(stored, err)
+		if err != nil {
 			// Entries stored so far count as duplicates when the device retries.
 			s.unavailable(w, err)
 			return
-		case stored:
-			response.Results = append(response.Results, hubapi.ReportResult{Status: hubapi.Stored})
-		default:
-			response.Results = append(response.Results, hubapi.ReportResult{Status: hubapi.Duplicate})
 		}
+		response.Results = append(response.Results, result)
+	}
+	clock := plausibleClock(request.Clock, request.SentAt.Sub(received))
+	for _, raw := range request.Measurements {
+		measurement, err := service.DecodeMeasurement(raw)
+		if err == nil && measurement.NodeID != d.node.ID {
+			err = errors.New("measurement belongs to another device")
+		}
+		if err != nil {
+			response.MeasurementResults = append(response.MeasurementResults, hubapi.ReportResult{Status: hubapi.Rejected, Reason: err.Error()})
+			continue
+		}
+		stored, err := s.store.SaveMeasurement(r.Context(), model.HubMeasurement{ReceivedAt: received, Clock: clockFor(clock, measurement.MeasuredAt.Sub(received)), Measurement: measurement})
+		result, err := saveResult(stored, err)
+		if err != nil {
+			s.unavailable(w, err)
+			return
+		}
+		response.MeasurementResults = append(response.MeasurementResults, result)
 	}
 	reply(w, http.StatusOK, response)
+}
+
+func saveResult(stored bool, err error) (hubapi.ReportResult, error) {
+	switch {
+	case errors.Is(err, port.ErrConflict):
+		return hubapi.ReportResult{Status: hubapi.Rejected, Reason: "the ID is already used"}, nil
+	case stored:
+		return hubapi.ReportResult{Status: hubapi.Stored}, err
+	}
+	return hubapi.ReportResult{Status: hubapi.Duplicate}, err
+}
+
+// maxClockError drops an estimate that is too vague to be useful.
+const maxClockError = 10 * time.Second
+
+// plausibleClock widens an estimate by what this request shows, and drops it
+// when the clock of the device was set since. The estimate comes from an
+// earlier exchange, and the clock drifts. The apparent offset is the true one
+// minus the time the request needed.
+func plausibleClock(claimed *model.ClockEstimate, apparent time.Duration) *model.ClockEstimate {
+	if claimed == nil || claimed.ErrorMS < 0 {
+		return nil
+	}
+	seen := float64(apparent) / float64(time.Millisecond)
+	widened := model.ClockEstimate{OffsetMS: claimed.OffsetMS, ErrorMS: claimed.ErrorMS + math.Abs(claimed.OffsetMS-seen)}
+	if widened.ErrorMS > float64(maxClockError/time.Millisecond) {
+		return nil
+	}
+	return &widened
+}
+
+// clockFor drops the estimate for a result that would have been measured after
+// it arrived: the clock of the device was corrected in between. ahead is the
+// time of the measurement minus the arrival.
+func clockFor(clock *model.ClockEstimate, ahead time.Duration) *model.ClockEstimate {
+	if clock != nil && float64(ahead)/float64(time.Millisecond) > clock.OffsetMS+clock.ErrorMS {
+		return nil
+	}
+	return clock
 }
 
 func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {

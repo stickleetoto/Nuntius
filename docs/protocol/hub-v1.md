@@ -20,7 +20,7 @@ The answer can get lost. The device therefore stores its new key before it sends
 
 ## Reports
 
-`sent_at`, `interval_seconds` and 1 to 20 [observations](observation-v1.md) with basic detail. The answer has one result per observation in the same order:
+`sent_at`, `interval_seconds` and up to 20 [observations](observation-v1.md) with basic detail. The answer has one result per observation in the same order:
 
 | Status | Meaning for the device |
 | --- | --- |
@@ -29,6 +29,14 @@ The answer can get lost. The device therefore stores its new key before it sends
 | `rejected` | Remove it. Sending it again cannot succeed. `reason` says why |
 
 An observation must carry the ID of the device whose certificate is used. The observation ID makes retries safe: the same ID with the same contents is stored once, and with other contents it is rejected.
+
+### Measurements
+
+Since v0.8 a report can also hold `measurements`, the results of targets that the user approved on the device. Observations and measurements together may be 1 to 20 entries. The answer has a separate list `measurement_results` with the same three states. A hub before v0.8 sends no such list. The device then drops the measurements and says so in its status, because that hub cannot store them.
+
+A measurement has the ID prefix `msr-` and is at most 32 KiB. It contains the name and host of the target, the address family, the time, and per check a status, a reason code and numbers: DNS and TCP times, ping round trips and losses, number of hops, number of silent hops. It contains no resolved, router or resolver address. Unknown fields are rejected here, so a newer device cannot store data that this hub does not check.
+
+`clock` is the estimate of the device about its own clock: `offset_ms` ahead of the hub, with an uncertainty of `error_ms` in both directions. The device gets it from an exchange. Its clock was at `t0` before the request and at `t1` after the answer, and the hub answered with `received_at`. The offset lies between `t0 - received_at` and `t1 - received_at`. The clock drifts after that, so the hub adds the distance between the estimate and `sent_at - received_at` of this request to the error. It stores the result without a clock when the error is then more than 10 seconds, or when the result would have been measured after it arrived.
 
 ## Renewal
 

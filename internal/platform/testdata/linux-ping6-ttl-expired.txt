@@ -1,0 +1,6 @@
+PING 2001:db8:2::9 (2001:db8:2::9) 56 data bytes
+From 2001:db8:1::1 icmp_seq=1 Time exceeded: Hop limit
+
+--- 2001:db8:2::9 ping statistics ---
+1 packets transmitted, 0 received, +1 errors, 100% packet loss, time 0ms
+

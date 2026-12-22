@@ -152,6 +152,13 @@ func (s *Store) SaveReport(ctx context.Context, report model.HubReport) (bool, e
 	if err != nil {
 		return false, err
 	}
+	return saveOnce(ctx, dir, records.Key{At: report.ReceivedAt, ID: report.Observation.ID}, report, func(stored model.HubReport) bool {
+		return sameJSON(stored.Observation, report.Observation)
+	})
+}
+
+// saveOnce adds an entry unless the same content was stored before under its ID.
+func saveOnce[T any](ctx context.Context, dir records.Dir, added records.Key, value T, same func(T) bool) (bool, error) {
 	release, err := filelock.Acquire(ctx, dir.Path+".lock")
 	if err != nil {
 		return false, err
@@ -161,12 +168,11 @@ func (s *Store) SaveReport(ctx context.Context, report model.HubReport) (bool, e
 	if err != nil {
 		return false, err
 	}
-	at := report.ReceivedAt
 	for _, key := range keys {
-		if key.ID != report.Observation.ID {
+		if key.ID != added.ID {
 			continue
 		}
-		stored, err := records.Read[model.HubReport](dir, key)
+		stored, err := records.Read[T](dir, key)
 		if errors.As(err, new(*port.DamagedError)) {
 			// The device still has the original, so replace the damaged copy.
 			if err := dir.Remove(key); err != nil {
@@ -177,17 +183,17 @@ func (s *Store) SaveReport(ctx context.Context, report model.HubReport) (bool, e
 		if err != nil {
 			return false, err
 		}
-		if !sameJSON(stored.Observation, report.Observation) {
+		if !same(stored) {
 			return false, fmt.Errorf("%s: %w", key.ID, port.ErrConflict)
 		}
 		return false, nil
 	}
 	// Retention and "last received" follow this order, so a hub clock that was
 	// set back must not make new reports look older than stored ones.
-	if len(keys) > 0 && !at.After(keys[0].At) {
-		at = keys[0].At.Add(time.Nanosecond)
+	if len(keys) > 0 && !added.At.After(keys[0].At) {
+		added.At = keys[0].At.Add(time.Nanosecond)
 	}
-	result, err := dir.Add(ctx, records.Key{At: at, ID: report.Observation.ID}, report)
+	result, err := dir.Add(ctx, added, value)
 	return result.Added, err
 }
 

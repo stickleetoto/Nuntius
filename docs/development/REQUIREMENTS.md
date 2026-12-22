@@ -6,9 +6,9 @@ PASS means that the acceptance criterion was checked by a test or a recorded run
 
 | Status | Count |
 | --- | ---: |
-| PASS | 19 |
+| PASS | 29 |
 | PARTIAL | 1 |
-| IN PROGRESS | 20 |
+| IN PROGRESS | 10 |
 | PLANNED | 110 |
 | **Total** | 150 |
 
@@ -52,16 +52,16 @@ Specification: [v0.8.md](../roadmap/v0.8.md). Depends on v0.7.
 
 | ID | Requirement | Status | Commits | Tests | Verification and remaining issues |
 | --- | --- | --- | --- | --- | --- |
-| 0.8-01 | 대상 프로필 | IN PROGRESS |  |  |  |
-| 0.8-02 | 주소 계열 선택 | IN PROGRESS |  |  |  |
-| 0.8-03 | 지역화 파서 | IN PROGRESS |  |  |  |
-| 0.8-04 | 경로 저장 | IN PROGRESS |  |  |  |
-| 0.8-05 | 경로 차이 | IN PROGRESS |  |  |  |
-| 0.8-06 | DNS 비교 | IN PROGRESS |  |  |  |
-| 0.8-07 | 통계 요약 | IN PROGRESS |  |  |  |
-| 0.8-08 | 시점 정렬 | IN PROGRESS |  |  |  |
-| 0.8-09 | 실행 예산 | IN PROGRESS |  |  |  |
-| 0.8-10 | 측정 방식 평가 | IN PROGRESS |  |  |  |
+| 0.8-01 | 대상 프로필 | PASS | d11932f f749111 6cbab3e 31df936 90c3a52 8aea405 509258e eb55f11 12f80e9 | `TestCheckRunsOnlyRegisteredTargets`, `TestCheckRefusesResolvedGroupAddresses` | The hub has no message that starts a check |
+| 0.8-02 | 주소 계열 선택 | PASS | ff80f31 79a0e28 feea1be | `TestCheckTCPAndMissingFamily`, `TestFamilyOptionsReachEveryCommand` |  |
+| 0.8-03 | 지역화 파서 | PASS | 2216e07 8ae5cb1 29bc90e 57e4d84 | `TestParsePingOtherLanguages`, `TestPingRedirectIsNotAFailure`, `TestPingErrorFromTargetItself` | Languages other than Korean and English rest on written samples |
+| 0.8-04 | 경로 저장 | PASS | 4e9b38f 86622d2 cf817de 31df936 33b387a | `TestTraceSaveAndDiff`, `TestDamagedTraceCanBeRemoved` |  |
+| 0.8-05 | 경로 차이 | PASS | 06456ca cf817de 31df936 | `TestTraceSaveAndDiff` | the review tried 200,000 random routes |
+| 0.8-06 | DNS 비교 | PASS | 2dc4faf 58e64a4 6cbab3e 7e41894 174da2c | `TestErrorWithoutQuestionIsNotATimeout`, `TestTruncatedAnswerWithoutTCPIsNotUnreachable`, `TestDNSAsksAtMostEightResolvers` |  |
+| 0.8-07 | 통계 요약 | PASS | ecbf5b3 1840cd8 | `TestUnknownLossIsNotZero` | the review compared 600 random series with a separate Python calculation |
+| 0.8-08 | 시점 정렬 | PASS | 013574f b2f64fb 70a5203 d09faeb 8aea405 509258e 5913d29 28d7cb2 75d2c4b 577e2c8 049fddd 09d8f13 0f3a530 | `TestSeriesWithGapsAreNotCompared`, `TestHubComparesTwoDevices`, `TestCompareDevicesWithDifferentClocks` |  |
+| 0.8-09 | 실행 예산 | PASS | 58cef1a dc75bb5 7af8631 f749111 90c3a52 0dc1ca5 eb55f11 e1500bd dcd082f 4434866 5951c81 | `TestMeasurementsAlwaysHaveATimeLimit`, `TestProgramWaitsForASlot`, `TestCancelStopsMeasurement`, `TestCrashLeavesNoProcess`, `TestSlowChecksDoNotHoldUpReports` |  |
+| 0.8-10 | 측정 방식 평가 | PASS | 4e9b38f 3942f2e 13015ac bbb3952 ebdad38 bc051fc e2ce351 53d8d02 bc3f427 ad98520 85df1b6 12f80e9 |  | ADR 0003 measured on Windows, Linux and macOS. The macOS numbers come from GitHub runners and loopback only |
 
 ## v0.9
 

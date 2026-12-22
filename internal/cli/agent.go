@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"nuntius/internal/agent"
@@ -14,8 +16,7 @@ import (
 
 const agentUsage = `usage:
   nuntius agent enroll <hub> [--report-address ADDR] [--replace]
-  nuntius agent run [--interval 5m]
-  nuntius agent run --once [--interval 5m]
+  nuntius agent run [--interval 5m] [--once] [--check TARGET[,TARGET]]
   nuntius agent status`
 
 // exitRefused tells a service manager that restarting cannot help.
@@ -70,7 +71,7 @@ Enrollment code from the hub: `, o.args[0])
 }
 
 func (a *App) agentRun(ctx context.Context, args []string, _ bool) error {
-	o, err := parseOptions(args, []string{"--interval"}, []string{"--once"})
+	o, err := parseOptions(args, []string{"--interval", "--check"}, []string{"--once"})
 	if err != nil {
 		return err
 	}
@@ -81,13 +82,40 @@ func (a *App) agentRun(ctx context.Context, args []string, _ bool) error {
 	if err != nil {
 		return err
 	}
-	runner := &agent.Agent{Store: a.agent, Log: a.err, Capture: func(ctx context.Context) (model.Observation, error) {
+	checks, err := a.approvedChecks(ctx, o.values["--check"])
+	if err != nil {
+		return err
+	}
+	runner := &agent.Agent{Store: a.agent, Log: a.err, Checks: checks, Check: a.checks.Run, Capture: func(ctx context.Context) (model.Observation, error) {
 		return a.observations.Capture(ctx, model.DetailBasic)
 	}}
 	if o.flags["--once"] {
 		return runner.Once(ctx, interval)
 	}
 	return runner.Run(ctx, interval)
+}
+
+// approvedChecks refuses a name that is not registered before anything runs.
+// A target that is removed later only makes its own check fail.
+func (a *App) approvedChecks(ctx context.Context, list string) ([]string, error) {
+	var names []string
+	if list == "" {
+		return names, nil
+	}
+	for _, name := range strings.Split(list, ",") {
+		target, err := a.checks.Targets.Get(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(names, target.Name) {
+			names = append(names, target.Name)
+		}
+	}
+	if len(names) > agent.MaxChecks {
+		return nil, fmt.Errorf("an agent checks at most %d targets", agent.MaxChecks)
+	}
+	fmt.Fprintf(a.err, "The hub also gets the name, host and results of these targets: %s\n", strings.Join(names, ", "))
+	return names, nil
 }
 
 func (a *App) agentStatus(ctx context.Context, args []string, jsonMode bool) error {
@@ -106,6 +134,9 @@ func (a *App) agentStatus(ctx context.Context, args []string, jsonMode bool) err
 		state = "running, every " + (time.Duration(s.IntervalSeconds) * time.Second).String()
 	}
 	fmt.Fprintf(a.out, "%q at %s: %s\n", s.Alias, s.Hub, state)
+	if len(s.Checks) > 0 {
+		fmt.Fprintf(a.out, "Checked targets: %s\n", strings.Join(s.Checks, ", "))
+	}
 	last := "never"
 	if s.LastSuccessAt != nil {
 		last = s.LastSuccessAt.Local().Format(time.RFC3339)

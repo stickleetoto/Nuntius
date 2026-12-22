@@ -11,4 +11,8 @@ Larger decisions have an ADR in [`docs/adr`](../adr). Smaller ones are listed he
 | v0.7 | Reports stay in files until v1.1 | One week per device is enough for connection state. v1.1 compares storage engines with measurements |
 | v0.7 | The code is read from standard input only | It stays out of the shell history and the process list |
 | v0.7 | An expired device certificate does not end the agent, a revocation does | The clock may be wrong, or the user may enroll again while the agent runs |
+| v0.8 | [ADR 0003](../adr/0003-icmp-measurement-method.md): the system `ping` stays the default, native ICMP is an option on Windows | Works everywhere without extra rights, and the numbers stay comparable with v0.5 |
+| v0.8 | Checks run only for targets registered on the device, and the hub has no message that starts one | A stolen hub must not become a scanner |
+| v0.8 | Device comparisons use only the time in which both devices measured, and give no ranking without common data | Different periods would blame the wrong device |
+| v0.8 | A closed MCP input does not cancel the running call | Scripts send requests through a pipe and close it before the answer |
 | all | Requirement status comes from a table plus Git | The list cannot claim commits that do not exist |

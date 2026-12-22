@@ -101,6 +101,9 @@ func (a *App) Run(parent context.Context, args []string) error {
 		a.printHelp()
 		return nil
 	case "version", "--version":
+		if parsed.json {
+			return a.printValue(version.Build(), true)
+		}
 		fmt.Fprintln(a.out, version.Version)
 		return nil
 	case "env":
@@ -866,7 +869,7 @@ Usage:
   nuntius history [--limit 10] [--json]
   nuntius node add|rename|group|list|observe|export|import|compare|comparisons
   nuntius mcp
-  nuntius version
+  nuntius version [--json]
 
 Environment:
   NUNTIUS_HOME      Override config/snapshot directory.

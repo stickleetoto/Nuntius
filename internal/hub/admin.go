@@ -1,0 +1,242 @@
+// Package hub receives observations from enrolled devices.
+package hub
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"strings"
+	"time"
+
+	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
+	"nuntius/internal/core/service"
+	"nuntius/internal/pki"
+	"nuntius/internal/storage/hubstore"
+)
+
+const (
+	DefaultCodeLifetime = 10 * time.Minute
+	MaxCodeLifetime     = 24 * time.Hour
+	DefaultCertDays     = 90
+
+	codePrefix = "nuntius1"
+	// keptCodes limits how many finished codes stay for reference.
+	keptCodes = 100
+)
+
+// Audit actions and outcomes.
+const (
+	ActionInit   = "hub_init"
+	ActionCode   = "code_create"
+	ActionEnroll = "enroll"
+	ActionRenew  = "renew"
+	ActionRevoke = "revoke"
+	ActionReport = "report"
+
+	OutcomeOK      = "ok"
+	OutcomeRefused = "refused"
+)
+
+// Admin performs hub changes requested by the local operator.
+type Admin struct {
+	Store *hubstore.Store
+	// Actor names the operator in the audit trail.
+	Actor string
+	Now   func() time.Time
+}
+
+func (a Admin) now() time.Time {
+	if a.Now != nil {
+		return a.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (a Admin) Init(ctx context.Context, hosts []string, certificateDays int) (string, error) {
+	hosts, err := NormalizeHosts(hosts)
+	if err != nil {
+		return "", err
+	}
+	authority, err := a.Store.Init(ctx, hubstore.Config{Hosts: hosts, CertificateDays: certificateDays})
+	if err != nil {
+		return "", err
+	}
+	return pki.Fingerprint(authority.Certificate), a.audit(ctx, model.AuditEntry{Action: ActionInit})
+}
+
+// SetHosts replaces the names in the hub's certificate. A running hub picks
+// them up when it restarts.
+func (a Admin) SetHosts(ctx context.Context, hosts []string) ([]string, error) {
+	hosts, err := NormalizeHosts(hosts)
+	if err != nil {
+		return nil, err
+	}
+	return hosts, a.Store.UpdateConfig(ctx, func(c *hubstore.Config) { c.Hosts = hosts })
+}
+
+// NormalizeHosts accepts host names and IP addresses without ports.
+func NormalizeHosts(hosts []string) ([]string, error) {
+	out := []string{}
+	for _, host := range hosts {
+		host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+		if host == "" {
+			continue
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			host = ip.String()
+		} else if !validHostName(host) {
+			return nil, fmt.Errorf("%q is not a host name or IP address", host)
+		}
+		if !slices.Contains(out, host) {
+			out = append(out, host)
+		}
+	}
+	return out, nil
+}
+
+func validHostName(host string) bool {
+	if len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+type CodeOptions struct {
+	Alias, Group string
+	Lifetime     time.Duration
+	// Node allows an existing or revoked device to enroll again.
+	Node string
+}
+
+// CreateCode returns the full code once. Only its digest is stored.
+func (a Admin) CreateCode(ctx context.Context, o CodeOptions) (string, model.EnrollmentCode, error) {
+	none := model.EnrollmentCode{}
+	if o.Lifetime < time.Minute || o.Lifetime > MaxCodeLifetime {
+		return "", none, fmt.Errorf("code lifetime must be between 1m and %s", MaxCodeLifetime)
+	}
+	if o.Node != "" && (o.Alias != "" || o.Group != "") {
+		return "", none, errors.New("a code for an existing device keeps its name and group")
+	}
+	if o.Alias != "" || o.Group != "" {
+		if err := service.ValidateLabels(o.Alias, o.Group); err != nil {
+			return "", none, err
+		}
+	}
+	authority, err := a.Store.Authority(ctx)
+	if err != nil {
+		return "", none, err
+	}
+	raw := make([]byte, 20)
+	if _, err := rand.Read(raw); err != nil {
+		return "", none, err
+	}
+	secret := base64.RawURLEncoding.EncodeToString(raw)
+	now := a.now()
+	digest := codeDigest(secret)
+	code := model.EnrollmentCode{
+		ID: digest[:8], Digest: digest, CreatedAt: now, ExpiresAt: now.Add(o.Lifetime),
+		Alias: strings.TrimSpace(o.Alias), Group: strings.TrimSpace(o.Group),
+	}
+	err = a.Store.Update(ctx, func(state *hubstore.State) error {
+		if o.Node != "" {
+			node, err := FindNode(state.Nodes, o.Node)
+			if err != nil {
+				return err
+			}
+			code.NodeID = node.ID
+		} else if code.Alias != "" {
+			if err := aliasAvailable(state.Nodes, code.Alias); err != nil {
+				return err
+			}
+		}
+		state.Codes = append(state.Codes, code)
+		if extra := len(state.Codes) - keptCodes; extra > 0 {
+			state.Codes = slices.Delete(state.Codes, 0, extra)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", none, err
+	}
+	err = a.audit(ctx, model.AuditEntry{Action: ActionCode, NodeID: code.NodeID, Reason: "code:" + code.ID})
+	return strings.Join([]string{codePrefix, secret, pki.Fingerprint(authority.Certificate)}, "."), code, err
+}
+
+// ParseCode splits a code into its secret and the hub's fingerprint.
+func ParseCode(code string) (secret, fingerprint string, err error) {
+	parts := strings.Split(strings.TrimSpace(code), ".")
+	if len(parts) != 3 || parts[0] != codePrefix || len(parts[1]) != 27 || len(parts[2]) != 43 {
+		return "", "", errors.New("this is not a Nuntius enrollment code")
+	}
+	return parts[1], parts[2], nil
+}
+
+func codeDigest(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
+}
+
+// Revoke takes effect with the device's next request. Reports stay stored.
+func (a Admin) Revoke(ctx context.Context, ref string) (model.HubNode, error) {
+	var revoked model.HubNode
+	now := a.now()
+	err := a.Store.Update(ctx, func(state *hubstore.State) error {
+		node, err := FindNode(state.Nodes, ref)
+		if err != nil {
+			return err
+		}
+		if node.State == model.HubNodeRevoked {
+			return fmt.Errorf("%q is already revoked", node.Alias)
+		}
+		node.State, node.RevokedAt, node.Certificates = model.HubNodeRevoked, &now, []model.IssuedCertificate{}
+		revoked = *node
+		return nil
+	})
+	if err != nil {
+		return revoked, err
+	}
+	return revoked, a.audit(ctx, model.AuditEntry{Action: ActionRevoke, NodeID: revoked.ID})
+}
+
+func (a Admin) audit(ctx context.Context, entry model.AuditEntry) error {
+	entry.Time, entry.Outcome, entry.Actor = a.now(), OutcomeOK, "local:"+a.Actor
+	if err := a.Store.AppendAudit(ctx, entry); err != nil {
+		return fmt.Errorf("the change was made but not recorded in the audit trail: %w", err)
+	}
+	return nil
+}
+
+// FindNode returns a pointer into nodes for an ID or name.
+func FindNode(nodes []model.HubNode, ref string) (*model.HubNode, error) {
+	ref = strings.TrimSpace(ref)
+	for i := range nodes {
+		if nodes[i].ID == ref || strings.EqualFold(nodes[i].Alias, ref) {
+			return &nodes[i], nil
+		}
+	}
+	return nil, fmt.Errorf("device %q is not enrolled at this hub: %w", ref, port.ErrNotFound)
+}
+
+func aliasAvailable(nodes []model.HubNode, alias string) error {
+	if _, err := FindNode(nodes, alias); err == nil {
+		return fmt.Errorf("name %q is already used by another device", alias)
+	}
+	return nil
+}

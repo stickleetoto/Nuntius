@@ -1,0 +1,35 @@
+name: Web
+
+on:
+  push:
+    branches: ["dev/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use the preinstalled Node 24
+        run: |
+          node=$(ls -d "$RUNNER_TOOL_CACHE"/node/24.*/x64/bin | tail -n 1)
+          echo "$node" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: The committed build matches the source
+        run: |
+          git add --all ../internal/web/dist
+          git diff --cached --exit-code --stat

@@ -71,3 +71,18 @@ func TestPartialEnvironmentOnInterfaceFailure(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+// Captured on a Korean Windows 10 PC without a wireless adapter. The netsh
+// command exits with status 1 and must leave Wi-Fi unknown, not disconnected.
+func TestStoppedWLANServiceStaysUnknown(t *testing.T) {
+	for _, out := range []string{
+		"무선 자동 구성 서비스(wlansvc)가 실행되고 있지 않습니다.\r\n",
+		"The Wireless AutoConfig Service (wlansvc) is not running.\r\n",
+	} {
+		r := model.EnvironmentReport{Links: []model.Link{{Name: "Wi-Fi", Up: true}}}
+		parseWLAN(out, &r, true)
+		if r.Links[0].WiFi != nil || hasSSID(r.Links) {
+			t.Fatalf("%#v", r.Links[0])
+		}
+	}
+}

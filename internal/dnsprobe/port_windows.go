@@ -10,6 +10,10 @@ import (
 // ports in sequence, which makes a forged reply much easier.
 const soRandomizePort = 0x3005
 
+// errNoPort is WSAENOBUFS. Windows returned it on a server although a repeated
+// request succeeds.
+const errNoPort = syscall.Errno(10055)
+
 // sioUDPConnReset is SIO_UDP_CONNRESET.
 const sioUDPConnReset = 0x9800000c
 

@@ -56,7 +56,7 @@ Specification: [v0.8.md](../roadmap/v0.8.md). Depends on v0.7.
 | 0.8-03 | 지역화 파서 | PASS | 2216e07 8ae5cb1 29bc90e 57e4d84 | `TestParsePingOtherLanguages`, `TestPingRedirectIsNotAFailure`, `TestPingErrorFromTargetItself` | Languages other than Korean and English rest on written samples |
 | 0.8-04 | 경로 저장 | PASS | 4e9b38f 86622d2 cf817de 31df936 33b387a | `TestTraceSaveAndDiff`, `TestDamagedTraceCanBeRemoved` |  |
 | 0.8-05 | 경로 차이 | PASS | 06456ca cf817de 31df936 | `TestTraceSaveAndDiff` | the review tried 200,000 random routes |
-| 0.8-06 | DNS 비교 | PASS | 2dc4faf 58e64a4 6cbab3e 7e41894 | `TestErrorWithoutQuestionIsNotATimeout`, `TestTruncatedAnswerWithoutTCPIsNotUnreachable`, `TestDNSAsksAtMostEightResolvers` |  |
+| 0.8-06 | DNS 비교 | PASS | 2dc4faf 58e64a4 6cbab3e 7e41894 174da2c | `TestErrorWithoutQuestionIsNotATimeout`, `TestTruncatedAnswerWithoutTCPIsNotUnreachable`, `TestDNSAsksAtMostEightResolvers` |  |
 | 0.8-07 | 통계 요약 | PASS | ecbf5b3 1840cd8 | `TestUnknownLossIsNotZero` | the review compared 600 random series with a separate Python calculation |
 | 0.8-08 | 시점 정렬 | PASS | 013574f b2f64fb 70a5203 d09faeb 8aea405 509258e 5913d29 28d7cb2 75d2c4b 577e2c8 049fddd 09d8f13 0f3a530 | `TestSeriesWithGapsAreNotCompared`, `TestHubComparesTwoDevices`, `TestCompareDevicesWithDifferentClocks` |  |
 | 0.8-09 | 실행 예산 | PASS | 58cef1a dc75bb5 7af8631 f749111 90c3a52 0dc1ca5 eb55f11 e1500bd dcd082f 4434866 5951c81 | `TestMeasurementsAlwaysHaveATimeLimit`, `TestProgramWaitsForASlot`, `TestCancelStopsMeasurement`, `TestCrashLeavesNoProcess`, `TestSlowChecksDoNotHoldUpReports` |  |

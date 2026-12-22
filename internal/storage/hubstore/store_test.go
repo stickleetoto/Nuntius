@@ -1,0 +1,116 @@
+package hubstore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"nuntius/internal/core/model"
+	"nuntius/internal/core/service"
+	"nuntius/internal/pki"
+)
+
+var ctx = context.Background()
+
+func TestInitHappensOnce(t *testing.T) {
+	root := t.TempDir()
+	s := New(root)
+	if _, err := s.Authority(ctx); !errors.Is(err, ErrNotInitialized) {
+		t.Fatal(err)
+	}
+	first, err := s.Init(ctx, Config{Hosts: []string{"hub.test"}, CertificateDays: 90})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Init(ctx, Config{CertificateDays: 1}); err == nil {
+		t.Fatal("replaced an existing hub")
+	}
+	again, err := New(root).Authority(ctx)
+	if err != nil || pki.Fingerprint(first.Certificate) != pki.Fingerprint(again.Certificate) {
+		t.Fatal(err)
+	}
+	config, err := s.Config(ctx)
+	if err != nil || config.CertificateDays != 90 || config.Hosts[0] != "hub.test" {
+		t.Fatal(config, err)
+	}
+}
+
+func TestFailedUpdateChangesNothing(t *testing.T) {
+	s := New(t.TempDir())
+	add := func(state *State) error {
+		state.Nodes = append(state.Nodes, model.HubNode{State: model.HubNodeActive})
+		return nil
+	}
+	if err := s.Update(ctx, add); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused")
+	if err := s.Update(ctx, func(state *State) error { add(state); return refused }); !errors.Is(err, refused) {
+		t.Fatal(err)
+	}
+	if state, err := s.State(ctx); err != nil || len(state.Nodes) != 1 {
+		t.Fatal(state, err)
+	}
+}
+
+func report(nodeID, observationID string, received int64) model.HubReport {
+	return model.HubReport{ReceivedAt: time.Unix(received, 0).UTC(), Observation: model.Observation{ID: observationID, NodeID: nodeID}}
+}
+
+func TestReportsAreStoredOnce(t *testing.T) {
+	s := New(t.TempDir())
+	node, first, second := service.NewID("node"), service.NewID("obs"), service.NewID("obs")
+	if stored, err := s.SaveReport(ctx, report(node, first, 100)); err != nil || !stored {
+		t.Fatal(stored, err)
+	}
+	// The same observation arrives later after a lost acknowledgement.
+	if stored, err := s.SaveReport(ctx, report(node, first, 200)); err != nil || stored {
+		t.Fatal(stored, err)
+	}
+	changed := report(node, first, 300)
+	changed.Observation.DNS.ServerCount = 5
+	if _, err := s.SaveReport(ctx, changed); err == nil {
+		t.Fatal("ID reuse accepted")
+	}
+	// The hub clock was set back. The new report must still count as newest.
+	if stored, err := s.SaveReport(ctx, report(node, second, 50)); err != nil || !stored {
+		t.Fatal(stored, err)
+	}
+	reports, err := s.Reports(ctx, node, 0)
+	if err != nil || len(reports) != 2 || reports[0].Observation.ID != second || reports[1].ReceivedAt.Unix() != 100 {
+		t.Fatal(reports, err)
+	}
+	if _, err := s.SaveReport(ctx, report("../../x", first, 1)); err == nil {
+		t.Fatal("invalid node ID accepted")
+	}
+}
+
+func TestAuditNewestFirstAcrossRotation(t *testing.T) {
+	s := New(t.TempDir())
+	for i := range 3 {
+		if err := s.AppendAudit(ctx, model.AuditEntry{Action: fmt.Sprint("a", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Push the current file over the limit with a line that was cut off.
+	f, err := os.OpenFile(s.path("audit.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("{\"action\":\"torn\n" + strings.Repeat(strings.Repeat(" ", 1023)+"\n", auditMaxBytes>>10))
+	f.Close()
+	if err := s.AppendAudit(ctx, model.AuditEntry{Action: "after"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.path("audit.1.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := s.Audit(ctx, 3)
+	if err != nil || len(entries) != 3 || entries[0].Action != "after" || entries[1].Action != "a2" || entries[2].Action != "a1" {
+		t.Fatal(entries, err)
+	}
+}

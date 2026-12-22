@@ -161,8 +161,8 @@ func CompareObservations(nodeA, nodeB model.Node, a, b model.Observation, maxSke
 		add(family.name+".mtu", mtuText(linkA), mtuText(linkB))
 	}
 	add("dns.status", known(string(a.DNS.Status)), known(string(b.DNS.Status)))
-	add("dns.server_count", serverCount(a.DNS), serverCount(b.DNS))
-	add("links.up", upKinds(a.Links), upKinds(b.Links))
+	add("dns.server_count", complete(a, "dns.server_count", serverCount(a.DNS)), complete(b, "dns.server_count", serverCount(b.DNS)))
+	add("links.up", complete(a, "links", upKinds(a.Links)), complete(b, "links", upKinds(b.Links)))
 
 	if skew > maxSkew {
 		c.Warnings = append(c.Warnings, model.ComparisonWarning{Code: WarningSkew, Message: fmt.Sprintf(
@@ -172,6 +172,15 @@ func CompareObservations(nodeA, nodeB model.Node, a, b model.Observation, maxSke
 		c.Warnings = append(c.Warnings, model.ComparisonWarning{Code: WarningMissing, Message: "Some values were not collected and are shown as unknown."})
 	}
 	return c
+}
+
+// complete returns "" for unknown when the list behind value was cut. What was
+// left out could change the answer.
+func complete(o model.Observation, field, value string) string {
+	if slices.Contains(o.Missing, model.MissingField{Field: field, Reason: model.MissingTruncated}) {
+		return ""
+	}
+	return value
 }
 
 func comparisonSide(node model.Node, o model.Observation) model.ComparisonSide {

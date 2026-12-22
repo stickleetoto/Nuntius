@@ -42,6 +42,7 @@ type App struct {
 	observations service.ObservationService
 	imports      service.ImportService
 	comparisons  service.ComparisonService
+	traces       service.TraceService
 }
 
 func New(out, errOut io.Writer) (*App, error) {
@@ -53,6 +54,7 @@ func New(out, errOut io.Writer) (*App, error) {
 	pathProbe := platform.NewPathProbe()
 	store := jsonstore.New(root)
 	nodeStore := nodestore.New(root)
+	checkStore := nodestore.NewChecks(root)
 	nodes := service.NodeService{Storage: nodeStore, Observations: nodeStore}
 	return &App{
 		in:           os.Stdin,
@@ -61,6 +63,7 @@ func New(out, errOut io.Writer) (*App, error) {
 		observations: service.ObservationService{Collector: platform.NewLinkCollector(), Inspector: platform.LinkInspector{}, Nodes: nodeStore},
 		imports:      service.ImportService{Nodes: nodes, Observations: nodeStore},
 		comparisons:  service.ComparisonService{Nodes: nodes, Observations: nodeStore, Storage: nodeStore},
+		traces:       service.TraceService{Storage: checkStore, Nodes: nodeStore},
 
 		out:         out,
 		err:         errOut,
@@ -202,15 +205,9 @@ func (a *App) Run(parent context.Context, args []string) error {
 		}
 		return a.printPing(result, parsed.json)
 	case "trace":
-		target, opts, err := parsePathArgs(args[1:], true)
-		if err != nil {
-			return err
-		}
-		result, err := a.pathFor(opts).Trace(ctx, target, opts.MaxHops, opts.ProbeTimeout)
-		if err != nil {
-			return err
-		}
-		return a.printTrace(result, parsed.json)
+		return a.runTrace(ctx, args[1:], parsed.json)
+	case "traces":
+		return a.runTraces(ctx, args[1:], parsed.json)
 	case "path":
 		target, opts, err := parsePathArgs(args[1:], true)
 		if err != nil {
@@ -864,7 +861,9 @@ Usage:
   nuntius diff <from> <to> [--json]
   nuntius doctor <host|host:port|url> [--json] [--timeout 15s]
   nuntius ping <host> [-4|-6] [--count 4] [--probe-timeout 2s] [--json]
-  nuntius trace <host> [-4|-6] [--max-hops 20] [--probe-timeout 2s] [--json]
+  nuntius trace <host> [-4|-6] [--max-hops 20] [--probe-timeout 2s] [--save [--name NAME]] [--json]
+  nuntius trace diff <id|name> <id|name> [--json]
+  nuntius traces [show|remove <id|name>] [--limit 10] [--json]
   nuntius path <host> [-4|-6] [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
   nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
   nuntius history [--limit 10] [--json]
@@ -888,6 +887,7 @@ Path diagnostics:
   trace shows the hop path using tracert/traceroute (tracepath fallback on Linux).
   path combines ping quality and route tracing into one report.
   -4, -6 or --family ipv4|ipv6 picks the address family. A missing family is an error.
+  trace --save keeps a route on this device. trace diff compares two saved routes.
 
 Devices:
   node add NAME registers this device with a random permanent ID. Nothing is sent anywhere.

@@ -38,4 +38,4 @@
 0.9-07	PASS	`TestRPMPackages`	Installed, upgraded and removed on Fedora, amd64 and arm64. Snapshots stay
 0.9-08	PASS	`TestRealServiceCycle`, `TestServiceInstallStartsNothing`, `TestPackagesStartNothing`, `TestProtectHomeRemovesForeignRights`	Real systemd, launchd and Windows services on GitHub runners. No process runs after an installation
 0.9-09	PASS	`TestIncompatibleReleaseChangesNothing`, `TestCheckReportsWithoutChanging`, `TestElevatedUpdateNeedsSafeDirectories`	The elevated case ran in the real service tests on Linux and Windows runners
-0.9-10	PASS	`TestFailedStartReturnsToPreviousVersion`, `TestRealServiceUpdate`, `TestUpdateWithRealAgentAndHub`, `TestInterruptedUpdateIsReportedAndFinished`	The previous version reports again after the new one failed to start
+0.9-10	PASS	`TestFailedStartReturnsToPreviousVersion`, `TestRealServiceUpdate`, `TestUpdateWithRealAgentAndHub`, `TestInterruptedUpdateIsReportedAndFinished`, `TestRollbackStaysOpenUntilServicesRun`, `TestFailedBackupKeepsTheEarlierOne`	The previous version reports again after the new one failed to start

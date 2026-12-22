@@ -6,10 +6,10 @@
 
 | 버전 | PR | 비교 범위 | 커밋 | 변경 |
 | --- | --- | --- | ---: | --- |
-| v0.6.0 | [Nuntius PR 10](https://github.com/stickleetoto/Nuntius/pull/10) | `main...dev/v0.6.0` | 82 | 파일 82개, +6,544 −64 |
-| v0.7.0 | [Nuntius PR 11](https://github.com/stickleetoto/Nuntius/pull/11) | `dev/v0.6.0...dev/v0.7.0` | 62 | 파일 56개, +7,878 −241 |
-| v0.8.0 | [Nuntius PR 12](https://github.com/stickleetoto/Nuntius/pull/12) | `dev/v0.7.0...dev/v0.8.0` | 68 | 파일 122개, +9,409 −503 |
-| v0.9.0 | [Nuntius PR 13](https://github.com/stickleetoto/Nuntius/pull/13) | `dev/v0.8.0...dev/v0.9.0` | 67 | 파일 111개, +10,806 −68 |
+| v0.6.0 | [Nuntius PR 10](https://github.com/stickleetoto/Nuntius/pull/10) | `main...dev/v0.6.0` | 84 | 파일 82개, +6,574 −64 |
+| v0.7.0 | [Nuntius PR 11](https://github.com/stickleetoto/Nuntius/pull/11) | `dev/v0.6.0...dev/v0.7.0` | 64 | 파일 56개, +7,893 −241 |
+| v0.8.0 | [Nuntius PR 12](https://github.com/stickleetoto/Nuntius/pull/12) | `dev/v0.7.0...dev/v0.8.0` | 72 | 파일 122개, +9,468 −503 |
+| v0.9.0 | [Nuntius PR 13](https://github.com/stickleetoto/Nuntius/pull/13) | `dev/v0.8.0...dev/v0.9.0` | 70 | 파일 113개, +11,203 −68 |
 
 PR은 앞 버전의 브랜치를 대상으로 하므로 v0.6부터 차례로 보면 각 버전의 변경만 보인다. main에는 아무것도 병합하지 않았고, 태그와 릴리스를 만들지 않았다.
 
@@ -49,6 +49,8 @@ PR은 앞 버전의 브랜치를 대상으로 하므로 v0.6부터 차례로 보
 | v0.8.0 (2차) | 중간 5, 낮음 5 | 모두 처리했다. 같은 이름이 장치마다 다른 주소로 풀리는 경우는 허브가 알 수 없어 문서에 적었다 |
 | v0.9.0 | 높음 3, 중간 7, 낮음 13 | 수정했다. Linux 서비스 계정 공유처럼 남은 항목은 KNOWN_ISSUES에 있다 |
 | v0.9.0 (CI) | 1 | 폴더가 없으면 systemd가 `InaccessiblePaths`를 무시해 허브와 에이전트의 키가 서로 보였다. 실제 서비스 시험이 찾았고 수정했다 |
+| Codex의 PR 검토 | v0.6 1건, v0.7 1건, v0.8 1건, v0.9 2건(모두 P2) | 다섯 건 모두 재현하거나 코드로 확인하고 수정했다. 가장 큰 것은 요청 ID가 객체이면 MCP 서버가 종료되던 문제다 |
+| 전체 (CI) | 1 | Windows 서버가 드물게 DNS 질의용 포트를 주지 못하면 서버에 연결할 수 없다고 표시했다. 다시 시도하게 했다 |
 
 ## 5. 실행한 검증과 실행하지 않은 검증
 

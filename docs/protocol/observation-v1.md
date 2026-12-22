@@ -34,7 +34,7 @@ All fields above are required except `routes.*.link`.
 | Field | Values |
 | --- | --- |
 | `observation_id`, `node_id` | `obs-` or `node-` and 32 lowercase hexadecimal digits. Random, unrelated to hardware |
-| `observed_at` | RFC 3339 time from the device's own clock |
+| `observed_at` | RFC 3339 time from the device's own clock, from 1970 to 9999 in UTC |
 | `detail` | `basic` or `extended` |
 | `links` | At most 256. On a device with more, the links of the default routes and the first others are kept, and `missing` lists `links` as `truncated` |
 | `links[].kind` | `ethernet`, `wifi`, `tunnel`, `loopback`, `virtual`, `other` |

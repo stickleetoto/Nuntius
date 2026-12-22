@@ -200,3 +200,14 @@ func TestDecodeLimitsReportedProblems(t *testing.T) {
 		t.Fatal(len(err.Error()))
 	}
 }
+
+func TestObservedAtIsCheckedInUTC(t *testing.T) {
+	data, _ := encodedSample(t, model.DetailBasic)
+	for value, valid := range map[string]bool{
+		"9999-12-31T23:59:59Z": true, "9999-12-31T23:59:59-01:00": false, "1970-01-01T00:00:00+01:00": false, "1969-12-31T23:30:00-01:00": true,
+	} {
+		if _, err := DecodeObservation(edit(t, data, "/observed_at", value)); (err == nil) != valid {
+			t.Errorf("%s: %v", value, err)
+		}
+	}
+}

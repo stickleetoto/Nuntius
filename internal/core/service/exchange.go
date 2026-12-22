@@ -104,11 +104,11 @@ func DecodeObservation(data []byte) (model.Observation, error) {
 	if err := json.Unmarshal(data, &o); err != nil {
 		return model.Observation{}, fmt.Errorf("invalid observation: %w", err)
 	}
+	o.ObservedAt = o.ObservedAt.UTC()
 	validateObservation(&o, problems)
 	if len(problems.Fields) > 0 {
 		return model.Observation{}, problems
 	}
-	o.ObservedAt = o.ObservedAt.UTC()
 	return o, nil
 }
 

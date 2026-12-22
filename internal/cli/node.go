@@ -335,13 +335,18 @@ func (a *App) importFile(ctx context.Context, path, name string) (service.Import
 func importFiles(args []string) ([]string, error) {
 	var files []string
 	for _, arg := range args {
-		entries, err := os.ReadDir(arg)
-		if err != nil {
-			if info, statErr := os.Stat(arg); errors.Is(statErr, fs.ErrNotExist) || statErr == nil && info.IsDir() {
-				return nil, err
-			}
+		// Check before opening: ReadDir would block on a named pipe.
+		info, err := os.Stat(arg)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if err != nil || !info.IsDir() {
 			files = append(files, arg)
 			continue
+		}
+		entries, err := os.ReadDir(arg)
+		if err != nil {
+			return nil, err
 		}
 		found := false
 		for _, entry := range entries {

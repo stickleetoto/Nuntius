@@ -142,6 +142,11 @@ func (l *launchd) Install(ctx context.Context, d Definition) error {
 	if err != nil {
 		return err
 	}
+	if ok, err := l.registered(d.Role); err != nil {
+		return err
+	} else if ok {
+		return alreadyRegistered(d.Role)
+	}
 	// Disabled before the file exists, a login in between cannot start it.
 	if _, err := l.run(ctx, "launchctl", "disable", l.target(d.Role)); err != nil {
 		return err

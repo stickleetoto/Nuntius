@@ -150,7 +150,7 @@ func (windowsManager) Install(ctx context.Context, d Definition) (err error) {
 		serviceChangeConfig|serviceStart|deleteAccess, serviceOwnProcess, serviceDemandStart, serviceErrorNormal,
 		uintptr(unsafe.Pointer(pointers[2])), 0, 0, 0, uintptr(unsafe.Pointer(pointers[3])), 0)
 	if errors.Is(err, errorServiceExists) {
-		return fmt.Errorf("the %s service is already registered: nuntius service uninstall %s", d.Role, d.Role)
+		return alreadyRegistered(d.Role)
 	}
 	if err != nil {
 		return err

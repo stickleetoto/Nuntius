@@ -163,11 +163,15 @@ func (s *systemd) Install(ctx context.Context, d Definition) error {
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return err
 	}
-	if err := atomicfile.Write(s.path(d.Role), []byte(unit), 0o644); err != nil {
+	if err := atomicfile.Create(s.path(d.Role), []byte(unit), 0o644); errors.Is(err, os.ErrExist) {
+		return alreadyRegistered(d.Role)
+	} else if err != nil {
 		return err
 	}
-	_, err = s.systemctl(ctx, "daemon-reload")
-	return err
+	if _, err = s.systemctl(ctx, "daemon-reload"); err != nil {
+		return errors.Join(err, os.Remove(s.path(d.Role)))
+	}
+	return nil
 }
 
 func (s *systemd) Uninstall(ctx context.Context, role string) error {

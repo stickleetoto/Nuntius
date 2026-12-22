@@ -52,6 +52,9 @@ func TestSystemdLifecycle(t *testing.T) {
 	if want := []string{"systemctl --user daemon-reload"}; !slices.Equal(r.calls, want) {
 		t.Fatalf("install ran %q, want only %q", r.calls, want)
 	}
+	if err := s.Install(ctx, userAgent); err == nil || !strings.Contains(err.Error(), "already registered") {
+		t.Fatalf("registered twice: %v", err)
+	}
 	r.answers = map[string]string{"systemctl --user show": "LoadState=loaded\nActiveState=failed\nMainPID=0\nExecMainStatus=78\nFragmentPath=" + s.path(Agent)}
 	status, err := s.Status(ctx, Agent)
 	if err != nil {
@@ -68,6 +71,17 @@ func TestSystemdLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(s.path(Agent)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the unit file is still there")
+	}
+}
+
+func TestFailedRegistrationLeavesNoUnit(t *testing.T) {
+	r := &recorder{fail: map[string]bool{"systemctl": true}}
+	s := &systemd{dir: t.TempDir(), run: r.run}
+	if err := s.Install(context.Background(), userAgent); err == nil {
+		t.Fatal("systemd did not answer, but the service counts as registered")
+	}
+	if entries, _ := os.ReadDir(s.dir); len(entries) != 0 {
+		t.Fatalf("left %v", entries)
 	}
 }
 

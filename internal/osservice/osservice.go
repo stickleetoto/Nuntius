@@ -103,6 +103,10 @@ func notRegistered(role string) error {
 	return fmt.Errorf("the %s service is not registered: nuntius service install %s", role, role)
 }
 
+func alreadyRegistered(role string) error {
+	return fmt.Errorf("the %s service is already registered: nuntius service uninstall %s", role, role)
+}
+
 // runDirect treats the end of ctx as a normal stop.
 func runDirect(ctx context.Context, run func(context.Context) error) error {
 	err := run(ctx)

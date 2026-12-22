@@ -76,9 +76,19 @@
 - [x] Wi-Fi unavailable case verified on Korean Windows
 - [ ] Connected Wi-Fi output on physical Windows and macOS devices (no hardware available)
 
+## v0.7 — Authenticated reporting to a private hub
+
+- [x] Hub on loopback by default, explicit remote access with TLS
+- [x] One-time enrollment codes with an expiry
+- [x] Certificate per device, automatic renewal, immediate revocation
+- [x] Interval with random spread, bounded offline queue, duplicate-safe retries
+- [x] Connection state from hub receive times
+- [x] Limits per device and an audit trail without secrets
+- [ ] Long run on Raspberry Pi hardware (no hardware available)
+
 ## Release plan
 
-**15 proposed milestones · 150 work items · 10 per milestone.** Each linked Korean specification includes implementation scope, acceptance criteria and an end-to-end scenario. The numbers describe a proposed sequence, not a release schedule. Versions through v0.6.0 are implemented here. See the checklist above for open hardware checks.
+**15 proposed milestones · 150 work items · 10 per milestone.** Each linked Korean specification includes implementation scope, acceptance criteria and an end-to-end scenario. The numbers describe a proposed sequence, not a release schedule. Versions through v0.7.0 are implemented here. See the checklist above for open hardware checks.
 
 **읽는 법** · 버전별 문서의 ID는 작업 추적용이다. 항목별 완료 기준을 확인한 뒤 마지막 통합 검증을 수행한다. 아래 기획은 일정이나 외부 패키지 저장소 승인을 보장하지 않는다.
 

@@ -1,4 +1,4 @@
-# Nuntius Architecture — v0.6
+# Nuntius Architecture — v0.7
 
 ## Principle
 
@@ -121,6 +121,32 @@ BuildObservation: explicit field list ---> file ---> DecodeObservation: validati
 `BuildObservation` copies named fields instead of removing private ones, so a new collector field cannot leak into exports. Collector failures become reason codes because error text can contain paths and addresses. See [ADR 0001](docs/adr/0001-file-first-device-exchange.md).
 
 `atomicfile` flushes and renames every state file. `filelock` holds an operating system lock during each read-modify-write cycle in `nodestore`.
+
+## Hub and agent
+
+```text
+device                                             hub
+agent.Run                                          hub.Server
+  capture -> queue on disk -> POST /v1/reports ->    certificate -> registry -> limits
+                  ^                                  -> validation -> hubstore
+                  |                                         |
+                  +---- stored / duplicate / rejected <-----+
+```
+
+| Package | Responsibility |
+| --- | --- |
+| `hubapi` | Messages, limits and error codes shared by both sides |
+| `pki` | Private authority, server and device certificates, fingerprint pinning |
+| `hub` | Listeners, per-request authorization, rate limits, audit, device state |
+| `agent` | Enrollment, offline queue, retries, renewal |
+| `storage/hubstore` | Registry with codes, reports per device, audit files |
+| `storage/records` | Time-ordered directories of immutable JSON files |
+
+A report leaves the queue of a device only after the hub confirmed it, and the hub confirms only after the file is flushed. Repeated delivery is harmless because the observation ID is the key.
+
+The connection state uses only the receive time of the hub. The clock of a device is shown as an estimated offset and never decides whether the device looks healthy.
+
+A device opens all connections, and no message asks it to act. See [ADR 0002](docs/adr/0002-private-hub-authority.md), the [protocol](docs/protocol/hub-v1.md) and the [security notes](docs/security/hub.md).
 
 ## Environment and privacy
 

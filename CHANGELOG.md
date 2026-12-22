@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+
+- `hub init`, `hosts`, `code`, `serve`, `nodes`, `revoke` and `audit` run a private hub that collects basic observations. It listens on loopback unless you add `--allow-remote`.
+- `agent enroll`, `run` and `status` connect a device with a one-time code and report at an interval. Each device has its own certificate, which renews by itself.
+- Observations wait in a bounded queue while the hub is unreachable. The hub stores each one once, even when a confirmation is lost.
+- The hub limits requests per device and records enrollments, renewals, revocations and refusals.
+- MCP tool `nuntius_hub_nodes`, read-only.
+
+### Compatibility
+
+- Existing commands, MCP tools and files are unchanged. Nothing listens or sends until you run a hub or agent command. No third-party dependency was added.
+
 ## 0.6.0
 
 ### Added

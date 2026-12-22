@@ -19,11 +19,12 @@ Set up the agent or hub before you start it. The service uses the program that r
 
 After an error the service manager waits 30 seconds and starts the service again. Exit code 78 means that the hub refused the device permanently, and there is no restart. `service status` shows this. Enroll the device again, then start the service.
 
-## Hub addresses
+## Options
 
-A registration contains no options. Save the addresses in the hub itself, otherwise it listens on this machine only:
+A registration contains no options. Save them for the agent and the hub instead. Without them, the agent reports every five minutes and runs no checks, and the hub listens on this machine only.
 
 ```bash
+nuntius agent configure --interval 10m --check nas
 nuntius hub configure --listen 192.0.2.10:8743 --enroll-listen 192.0.2.10:8744 --allow-remote
 nuntius hub configure          # shows what a start without options uses
 ```

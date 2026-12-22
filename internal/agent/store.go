@@ -255,7 +255,7 @@ func (s *Store) reset(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, name := range []string{"dropped.json", "status.json"} {
+	for _, name := range []string{"dropped.json", "status.json", "settings.json"} {
 		if err := os.Remove(s.path(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

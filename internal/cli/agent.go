@@ -18,6 +18,7 @@ import (
 const agentUsage = `usage:
   nuntius agent enroll <hub> [--report-address ADDR] [--replace]
   nuntius agent run [--interval 5m | --once] [--check TARGET[,TARGET]]
+  nuntius agent configure [--interval 5m] [--check TARGET[,TARGET]]
   nuntius agent status`
 
 func (a *App) runAgent(ctx context.Context, args []string, jsonMode bool) error {
@@ -25,7 +26,7 @@ func (a *App) runAgent(ctx context.Context, args []string, jsonMode bool) error 
 		return errors.New(agentUsage)
 	}
 	commands := map[string]func(context.Context, []string, bool) error{
-		"enroll": a.agentEnroll, "run": a.agentRun, "status": a.agentStatus,
+		"enroll": a.agentEnroll, "run": a.agentRun, "configure": a.agentConfigure, "status": a.agentStatus,
 	}
 	run, ok := commands[args[0]]
 	if !ok {
@@ -76,24 +77,29 @@ func (a *App) agentRun(ctx context.Context, args []string, _ bool) error {
 	if len(o.args) != 0 || o.flags["--once"] && o.values["--interval"] != "" {
 		return errors.New(agentUsage)
 	}
-	interval, err := o.duration("--interval", hubapi.DefaultInterval, hubapi.MinInterval, hubapi.MaxInterval)
-	if err != nil {
+	var settings agent.Settings
+	if len(o.values) == 0 {
+		// A saved target that is gone only makes its own check fail. An error
+		// here would let a service manager restart the agent forever.
+		if settings, err = a.agent.Settings(); err != nil {
+			return err
+		}
+	} else if settings, err = a.agentSettings(ctx, o); err != nil {
 		return err
 	}
-	checks, err := a.approvedChecks(ctx, o.values["--check"])
-	if err != nil {
-		return err
+	if len(settings.Checks) > 0 {
+		fmt.Fprintf(a.err, "The hub also gets the results of: %s\n", strings.Join(settings.Checks, ", "))
 	}
 	// The log is chosen late, because a Windows service has no error output.
 	runner := func() *agent.Agent {
-		return &agent.Agent{Store: a.agent, Log: a.err, Checks: checks, Check: a.checks.Run, Capture: func(ctx context.Context) (model.Observation, error) {
+		return &agent.Agent{Store: a.agent, Log: a.err, Checks: settings.Checks, Check: a.checks.Run, Capture: func(ctx context.Context) (model.Observation, error) {
 			return a.observations.Capture(ctx, model.DetailBasic)
 		}}
 	}
 	if o.flags["--once"] {
 		return refusal(runner().Once(ctx))
 	}
-	return a.runRole(ctx, osservice.Agent, func(ctx context.Context) error { return refusal(runner().Run(ctx, interval)) })
+	return a.runRole(ctx, osservice.Agent, func(ctx context.Context) error { return refusal(runner().Run(ctx, settings.Interval())) })
 }
 
 // refusal marks an error that a restart cannot solve.
@@ -108,10 +114,53 @@ type refusedError struct{ error }
 
 func (e refusedError) Unwrap() []error { return []error{e.error, osservice.ErrRefused} }
 
+func (a *App) agentSettings(ctx context.Context, o options) (agent.Settings, error) {
+	interval, err := o.duration("--interval", hubapi.DefaultInterval, hubapi.MinInterval, hubapi.MaxInterval)
+	if err != nil {
+		return agent.Settings{}, err
+	}
+	checks, err := a.approvedChecks(ctx, o.values["--check"])
+	return agent.Settings{IntervalSeconds: int(interval / time.Second), Checks: checks}, err
+}
+
+func (a *App) agentConfigure(ctx context.Context, args []string, jsonMode bool) error {
+	o, err := parseOptions(args, []string{"--interval", "--check"}, nil)
+	if err != nil {
+		return err
+	}
+	if len(o.args) != 0 {
+		return errors.New("usage: nuntius agent configure [--interval 5m] [--check TARGET[,TARGET]]")
+	}
+	if _, err := a.agent.Credentials(); err != nil {
+		return err
+	}
+	var settings agent.Settings
+	if len(args) == 0 {
+		settings, err = a.agent.Settings()
+	} else if settings, err = a.agentSettings(ctx, o); err == nil {
+		err = a.agent.SaveSettings(ctx, settings)
+	}
+	if err != nil {
+		return err
+	}
+	if jsonMode {
+		return a.printValue(settings, true)
+	}
+	targets := "none"
+	if len(settings.Checks) > 0 {
+		targets = strings.Join(settings.Checks, ", ")
+	}
+	fmt.Fprintf(a.out, "Without options, agent run and the agent service use:\n  interval           %s\n  targets sent too   %s\n", settings.Interval(), targets)
+	if len(args) > 0 {
+		fmt.Fprintln(a.out, "Restart a running agent to use this.")
+	}
+	return nil
+}
+
 // approvedChecks refuses a name that is not registered before anything runs.
 // A target that is removed later only makes its own check fail.
 func (a *App) approvedChecks(ctx context.Context, list string) ([]string, error) {
-	var names []string
+	names := []string{}
 	if list == "" {
 		return names, nil
 	}
@@ -127,7 +176,6 @@ func (a *App) approvedChecks(ctx context.Context, list string) ([]string, error)
 	if len(names) > agent.MaxChecks {
 		return nil, fmt.Errorf("an agent checks at most %d targets", agent.MaxChecks)
 	}
-	fmt.Fprintf(a.err, "The hub also gets the results of: %s\n", strings.Join(names, ", "))
 	return names, nil
 }
 

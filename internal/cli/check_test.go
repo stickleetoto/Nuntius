@@ -89,6 +89,15 @@ func TestHubComparesTwoDevices(t *testing.T) {
 	if text := devices[1].run(t, "agent", "status"); !strings.Contains(text, "Checked targets: service") || !strings.Contains(text, "Waiting to be sent: 0") {
 		t.Fatal(text)
 	}
+	devices[1].run(t, "agent", "configure", "--interval", "1m", "--check", "service")
+	if text := devices[1].run(t, "agent", "configure"); !strings.Contains(text, "1m0s") || !strings.Contains(text, "service") {
+		t.Fatal(text)
+	}
+	devices[1].fail(t, "agent", "configure", "--check", "other")
+	devices[1].run(t, "target", "remove", "service")
+	if err := devices[1].fail(t, "agent", "run", "--once"); !strings.Contains(err.Error(), `check of "service"`) {
+		t.Fatal(err)
+	}
 	var result model.TargetComparison
 	if err := json.Unmarshal([]byte(h.run(t, "hub", "compare", "desktop", "pi", "service", "--json")), &result); err != nil {
 		t.Fatal(err)

@@ -934,7 +934,7 @@ Usage:
   nuntius history [--limit 10] [--json]
   nuntius node add|rename|group|list|observe|export|import|compare|comparisons|forget
   nuntius hub init|hosts|code|serve|configure|nodes|compare|revoke|audit
-  nuntius agent enroll|run|status
+  nuntius agent enroll|run|configure|status
   nuntius service install|uninstall|start|stop|status [agent|hub] [--system]
   nuntius update check|apply|rollback
   nuntius mcp

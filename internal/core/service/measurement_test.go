@@ -173,6 +173,16 @@ func dnsResult(outcome model.DNSOutcome, ms float64) func(int) []model.MeasuredC
 
 var deviceA, deviceB = model.Node{ID: "node-a", Alias: "desktop"}, model.Node{ID: "node-b", Alias: "pi"}
 
+// A resolver that refuses at once must not look faster than one that answers.
+func TestFailedDNSAnswersAreNotRanked(t *testing.T) {
+	for _, outcome := range []model.DNSOutcome{model.DNSRefused, model.DNSServFail, model.DNSOtherCode} {
+		got := CompareTarget("nas", measuredFrom, deviceA, deviceB, repeated(8, measuredFrom, time.Minute, "", dnsResult(model.DNSAnswered, 20)), repeated(8, measuredFrom, time.Minute, "", dnsResult(outcome, 1)))
+		if d := got.Metrics[0].Difference; d != nil && d.Lower == deviceB.ID {
+			t.Errorf("%s: the failing device has the lower median (%+.0f ms) and loss %+.0f", outcome, *d.MedianMS, d.LossPercent)
+		}
+	}
+}
+
 // Total loss on one device is the clearest difference there is.
 func TestTotalLossIsShown(t *testing.T) {
 	ping := func(m model.MeasuredPing) func(int) []model.MeasuredCheck {

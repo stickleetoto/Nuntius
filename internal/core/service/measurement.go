@@ -227,10 +227,10 @@ func summarizeDevice(node model.Node, measured []model.HubMeasurement) (model.De
 			}
 			side.Outcomes[outcome]++
 			for _, answer := range check.DNS {
+				// A quick refusal must not look faster than an answer.
 				var value *float64
 				switch answer.Outcome {
-				case model.DNSTimeout, model.DNSUnreachable, model.DNSTruncated, model.DNSMalformed:
-				default:
+				case model.DNSAnswered, model.DNSEmpty, model.DNSNoName:
 					value = &answer.DurationMS
 				}
 				metric := "dns:" + string(answer.Type)

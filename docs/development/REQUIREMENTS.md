@@ -6,9 +6,9 @@ PASS means that the acceptance criterion was checked by a test or a recorded run
 
 | Status | Count |
 | --- | ---: |
-| PASS | 26 |
+| PASS | 29 |
 | PARTIAL | 1 |
-| IN PROGRESS | 13 |
+| IN PROGRESS | 10 |
 | PLANNED | 110 |
 | **Total** | 150 |
 
@@ -21,11 +21,11 @@ Specification: [v0.6.md](../roadmap/v0.6.md). Depends on v0.5.
 | 0.6-01 | 장치 ID | PASS | 1ea10b3 e511157 935527a | `TestIdentitySurvivesRestartAndRename`, `TestConcurrentFirstUseCreatesOneIdentity` |  |
 | 0.6-02 | 별칭 관리 | PASS | 8209058 73e9c17 1dd7b05 3138ae4 96602df 0eb9d3c b275602 | `TestNodeRegistration`, `TestNodeCommandErrors` | QA found look-alike Korean names in different Unicode forms; fix in progress |
 | 0.6-03 | 수집 범위 | PASS | 459097f 733250a | `TestBasicObservationHoldsNoIdentifiers`, `scripts/smoke.sh` |  |
-| 0.6-04 | 상세 수집 동의 | IN PROGRESS | 73e9c17 a13e03b 8259070 | `TestDetailedExportNeedsConsent` | QA: the consent text says no MAC addresses, but IPv6 addresses can contain one; fix in progress |
+| 0.6-04 | 상세 수집 동의 | PASS | 8259070 | `TestDetailedExportNeedsConsent`, `TestExtendedObservationHidesEmbeddedMAC` | Findings of the review are fixed |
 | 0.6-05 | 교환 형식 | PASS | 698cbce 57788ec fe3dd2a a781fc4 8a345f4 b8749b5 | `TestDecodeNamesEveryMissingField`, `TestDecodeRejectsInvalidValues` | Fuzzed for 9,497 executions in Linux without a failure |
 | 0.6-06 | 파일 내보내기 | PASS | 68d60aa 73e9c17 b8749b5 | `TestFailedWriteKeepsPreviousFile`, `TestExportKeepsExistingFile` | QA killed 150 exports by hand; the target file was never damaged |
-| 0.6-07 | 파일 가져오기 | IN PROGRESS | 698cbce 73e9c17 a781fc4 8a345f4 4e528e5 26e5022 8d2b014 6fd7771 54c11c0 0cf7f37 b8749b5 b275602 | `TestObservationsAreStoredOnce`, `TestImportReportsEachBadFile` | QA: import of a named pipe hangs, parallel imports of a new device can fail; fix in progress |
-| 0.6-08 | 장치 간 비교 | IN PROGRESS | ed0512f a13e03b 6ee9efa 7c80e5d | `TestCompareObservations`, `TestOfflineComparisonOfTwoDevices` | QA: a full-tunnel VPN is reported as the physical link; fix in progress |
+| 0.6-07 | 파일 가져오기 | PASS | a781fc4 8a345f4 4e528e5 26e5022 8d2b014 6fd7771 54c11c0 0cf7f37 b8749b5 b275602 | `TestObservationsAreStoredOnce`, `TestParallelImportsRegisterOnce`, `TestImportRefusesNamedPipe` | Findings of the review are fixed |
+| 0.6-08 | 장치 간 비교 | PASS | 6ee9efa 7c80e5d | `TestOfflineComparisonOfTwoDevices`, `TestFullTunnelIsTheDefaultLink` | Findings of the review are fixed |
 | 0.6-09 | 수집기 검증 | PARTIAL | e5c222b | `TestNativeLinkCollection`, Korean WLAN fixture | Service-stopped case measured on Korean Windows. Connected Wi-Fi and a physical Mac are BLOCKED: no hardware |
 | 0.6-10 | 로컬 MCP 조회 | PASS | 172f287 8695a9d 7c80e5d | `TestNodeTools` |  |
 
@@ -52,7 +52,7 @@ Specification: [v0.8.md](../roadmap/v0.8.md). Depends on v0.7.
 
 | ID | Requirement | Status | Commits | Tests | Verification and remaining issues |
 | --- | --- | --- | --- | --- | --- |
-| 0.8-01 | 대상 프로필 | PASS | d11932f f749111 6cbab3e 31df936 90c3a52 8aea405 509258e eb55f11 | `TestCheckRunsOnlyRegisteredTargets`, `TestCheckRefusesResolvedGroupAddresses` | The hub has no message that starts a check |
+| 0.8-01 | 대상 프로필 | PASS | d11932f f749111 6cbab3e 31df936 90c3a52 8aea405 509258e eb55f11 12f80e9 | `TestCheckRunsOnlyRegisteredTargets`, `TestCheckRefusesResolvedGroupAddresses` | The hub has no message that starts a check |
 | 0.8-02 | 주소 계열 선택 | PASS | ff80f31 79a0e28 feea1be | `TestCheckTCPAndMissingFamily`, `TestFamilyOptionsReachEveryCommand` |  |
 | 0.8-03 | 지역화 파서 | PASS | 2216e07 8ae5cb1 29bc90e 57e4d84 | `TestParsePingOtherLanguages`, `TestPingRedirectIsNotAFailure`, `TestPingErrorFromTargetItself` | Languages other than Korean and English rest on written samples |
 | 0.8-04 | 경로 저장 | PASS | 4e9b38f 86622d2 cf817de 31df936 33b387a | `TestTraceSaveAndDiff`, `TestDamagedTraceCanBeRemoved` |  |
@@ -61,7 +61,7 @@ Specification: [v0.8.md](../roadmap/v0.8.md). Depends on v0.7.
 | 0.8-07 | 통계 요약 | PASS | ecbf5b3 1840cd8 | `TestUnknownLossIsNotZero` | the review compared 600 random series with a separate Python calculation |
 | 0.8-08 | 시점 정렬 | PASS | 013574f b2f64fb 70a5203 d09faeb 8aea405 509258e 5913d29 28d7cb2 75d2c4b 577e2c8 049fddd 09d8f13 0f3a530 | `TestSeriesWithGapsAreNotCompared`, `TestHubComparesTwoDevices`, `TestCompareDevicesWithDifferentClocks` |  |
 | 0.8-09 | 실행 예산 | PASS | 58cef1a dc75bb5 7af8631 f749111 90c3a52 0dc1ca5 eb55f11 e1500bd dcd082f 4434866 | `TestMeasurementsAlwaysHaveATimeLimit`, `TestProgramWaitsForASlot`, `TestCancelStopsMeasurement`, `TestCrashLeavesNoProcess`, `TestSlowChecksDoNotHoldUpReports` |  |
-| 0.8-10 | 측정 방식 평가 | PASS | 4e9b38f 3942f2e 13015ac bbb3952 ebdad38 bc051fc e2ce351 53d8d02 bc3f427 ad98520 85df1b6 |  | ADR 0003 measured on Windows, Linux and macOS. The macOS numbers come from GitHub runners and loopback only |
+| 0.8-10 | 측정 방식 평가 | PASS | 4e9b38f 3942f2e 13015ac bbb3952 ebdad38 bc051fc e2ce351 53d8d02 bc3f427 ad98520 85df1b6 12f80e9 |  | ADR 0003 measured on Windows, Linux and macOS. The macOS numbers come from GitHub runners and loopback only |
 
 ## v0.9
 

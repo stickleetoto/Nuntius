@@ -389,6 +389,26 @@ func TestLostAnswerWhileReplacingKeepsTheDeviceWorking(t *testing.T) {
 	}
 }
 
+func TestReportAddressIsCheckedBeforeTheCodeIsUsed(t *testing.T) {
+	h := startHub(t, 90)
+	code, _, err := h.admin.CreateCode(ctx, hub.CodeOptions{Lifetime: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, id := NewStore(t.TempDir()), service.NewID("node")
+	_, err = s.Enroll(ctx, id, EnrollOptions{Hub: h.enroll, Code: code, ReportAddress: "hub.example"})
+	if err == nil || !strings.Contains(err.Error(), "add hub.example on the hub") {
+		t.Fatal(err)
+	}
+	if state, err := h.store.State(ctx); err != nil || state.Codes[0].UsedAt != nil {
+		t.Fatal("the code was used", err)
+	}
+	c, err := s.Enroll(ctx, id, EnrollOptions{Hub: h.enroll, Code: code, ReportAddress: "localhost"})
+	if err != nil || c.Hub != "localhost:"+DefaultReportPort {
+		t.Fatal(c.Hub, err)
+	}
+}
+
 // A full or read-only disk must be noticed before the hub uses the code.
 func TestEnrollmentNeedsWritableStorage(t *testing.T) {
 	h := startHub(t, 90)

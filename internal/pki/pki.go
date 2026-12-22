@@ -173,8 +173,9 @@ func (a *Authority) Pool() *x509.CertPool {
 }
 
 // PinnedConfig trusts exactly one authority, known only by its fingerprint. It
-// is used once, before the device has the authority certificate.
-func PinnedConfig(fingerprint, serverName string) *tls.Config {
+// is used once, before the device has the authority certificate. The server
+// certificate must be valid for all names, of which the first is dialed.
+func PinnedConfig(fingerprint, serverName string, more ...string) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		ServerName: serverName,
@@ -194,6 +195,11 @@ func PinnedConfig(fingerprint, serverName string) *tls.Config {
 			_, err := state.PeerCertificates[0].Verify(x509.VerifyOptions{
 				DNSName: serverName, Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 			})
+			for _, name := range more {
+				if err == nil {
+					err = state.PeerCertificates[0].VerifyHostname(name)
+				}
+			}
 			return err
 		},
 	}

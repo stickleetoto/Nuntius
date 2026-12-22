@@ -10,7 +10,7 @@ Devices talk to a hub with HTTP/1.1 over TLS 1.3. A device uses one connection; 
 
 ## Enrollment
 
-The code has the form `nuntius1.<secret>.<fingerprint>`. The fingerprint is the unpadded base64url SHA-256 of the authority certificate. The hub sends that certificate in the handshake. A device must compare it, and check the server name, before it sends anything.
+The code has the form `nuntius1.<secret>.<fingerprint>`. The fingerprint is the unpadded base64url SHA-256 of the authority certificate. The hub sends that certificate in the handshake. A device must compare it, and check the server name, before it sends anything. Both ports use the same certificate, so a device that will report to another name checks that name here as well.
 
 The request holds the code, the device ID, OS, architecture and a PKCS #10 certificate request. The hub ignores all names in the certificate request and issues a certificate for the device ID. The answer contains the device certificate, the authority certificate, the report port and the name the hub uses for the device.
 

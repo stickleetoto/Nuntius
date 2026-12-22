@@ -172,11 +172,13 @@ func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Cre
 		return none, err
 	}
 	host, _, _ := net.SplitHostPort(address)
-	report := ""
+	report, reportHosts := "", []string{}
 	if o.ReportAddress != "" {
 		if report, err = withPort(o.ReportAddress, DefaultReportPort); err != nil {
 			return none, err
 		}
+		reportHost, _, _ := net.SplitHostPort(report)
+		reportHosts = append(reportHosts, reportHost)
 	}
 	key, err := s.enrollmentKey(ctx, secret)
 	if err != nil {
@@ -186,13 +188,17 @@ func (s *Store) Enroll(ctx context.Context, nodeID string, o EnrollOptions) (Cre
 	if err != nil {
 		return none, err
 	}
-	client := newClient(pki.PinnedConfig(fingerprint, host))
+	// Both ports use one certificate, so a wrong report address shows up before
+	// the code is used.
+	client := newClient(pki.PinnedConfig(fingerprint, host, reportHosts...))
 	defer client.CloseIdleConnections()
 	var answer hubapi.EnrollResponse
 	if err := call(ctx, client, address, hubapi.PathEnroll, hubapi.EnrollRequest{
 		Protocol: hubapi.Protocol, Code: o.Code, NodeID: nodeID, OS: runtime.GOOS, Arch: runtime.GOARCH, ToolVersion: o.Version, Request: csr,
 	}, &answer); err != nil {
-		if !errors.As(err, new(*HubError)) {
+		if wrong := new(x509.HostnameError); errors.As(err, wrong) {
+			err = fmt.Errorf("%w; add %s on the hub with nuntius hub hosts and restart it", err, wrong.Host)
+		} else if !errors.As(err, new(*HubError)) {
 			err = fmt.Errorf("%w (you can enter the same code again until it expires)", err)
 		}
 		return none, err

@@ -1,0 +1,72 @@
+package hub
+
+import (
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"nuntius/internal/core/model"
+	"nuntius/internal/core/service"
+	"nuntius/internal/hubapi"
+	"nuntius/internal/pki"
+	"nuntius/internal/storage/hubstore"
+)
+
+// BenchmarkReport measures one stored report without the TLS handshake. Flushing
+// to disk dominates, so results depend on the storage device.
+func BenchmarkReport(b *testing.B) {
+	for _, devices := range []int{10, 1000} {
+		b.Run(fmt.Sprintf("devices=%d", devices), func(b *testing.B) {
+			store := hubstore.New(b.TempDir())
+			authority, err := store.Init(ctx, hubstore.Config{CertificateDays: 90})
+			if err != nil {
+				b.Fatal(err)
+			}
+			certificates := make([]*x509.Certificate, devices)
+			ids := make([]string, devices)
+			key, _ := pki.NewKey()
+			der, _ := pki.NewRequest(key)
+			request, _ := x509.ParseCertificateRequest(der)
+			if err := store.Update(ctx, func(state *hubstore.State) error {
+				for i := range devices {
+					ids[i] = service.NewID("node")
+					certificates[i], err = authority.IssueNode(request, ids[i], time.Now(), time.Hour)
+					if err != nil {
+						return err
+					}
+					state.Nodes = append(state.Nodes, model.HubNode{Node: model.Node{ID: ids[i], Alias: fmt.Sprint("d", i)}, State: model.HubNodeActive,
+						Certificates: []model.IssuedCertificate{issued(certificates[i], time.Now())}})
+				}
+				return nil
+			}); err != nil {
+				b.Fatal(err)
+			}
+			s, err := New(ctx, Options{Store: store, Listen: "127.0.0.1:0", Limits: Limits{RequestsPerMinute: 1e9, BytesPerMinute: 1e12, EnrollPerMinute: 1}, Log: io.Discard})
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer s.report.Close()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := range b.N {
+				n := i % devices
+				o, _ := json.Marshal(service.BuildObservation(ids[n], model.NetworkState{CapturedAt: time.Now(), OS: "linux", Arch: "arm64"}, service.LinkFacts{}, model.DetailBasic))
+				body, _ := json.Marshal(hubapi.ReportRequest{Protocol: 1, SentAt: time.Now(), IntervalSeconds: 300, Observations: []json.RawMessage{o}})
+				r := httptest.NewRequest(http.MethodPost, hubapi.PathReport, bytes.NewReader(body))
+				r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{certificates[n]}}
+				w := httptest.NewRecorder()
+				s.handleReport(w, r)
+				if w.Code != http.StatusOK {
+					b.Fatal(w.Code, w.Body)
+				}
+			}
+		})
+	}
+}

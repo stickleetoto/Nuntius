@@ -65,9 +65,20 @@
 - [ ] Verify native Windows and macOS outputs on physical Wi-Fi devices
 - [ ] Expand localized WLAN parsing and test restricted OS location permissions
 
+## v0.6 — Device registration and offline comparison
+
+- [x] Random permanent device ID, names and groups
+- [x] Observation files without addresses or names by default
+- [x] Consent before a detailed export
+- [x] Validated, duplicate-safe import
+- [x] Offline comparison with a time difference warning
+- [x] Read-only MCP access to devices and comparisons
+- [x] Wi-Fi unavailable case verified on Korean Windows
+- [ ] Connected Wi-Fi output on physical Windows and macOS devices (no hardware available)
+
 ## Release plan
 
-**15 proposed milestones · 150 work items · 10 per milestone.** Each linked Korean specification includes implementation scope, acceptance criteria and an end-to-end scenario. The numbers describe a proposed sequence, not a release schedule. Only versions through v0.5.0 are implemented here.
+**15 proposed milestones · 150 work items · 10 per milestone.** Each linked Korean specification includes implementation scope, acceptance criteria and an end-to-end scenario. The numbers describe a proposed sequence, not a release schedule. Versions through v0.6.0 are implemented here. See the checklist above for open hardware checks.
 
 **읽는 법** · 버전별 문서의 ID는 작업 추적용이다. 항목별 완료 기준을 확인한 뒤 마지막 통합 검증을 수행한다. 아래 기획은 일정이나 외부 패키지 저장소 승인을 보장하지 않는다.
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.0
+
+### Added
+
+- `node add`, `rename`, `group` and `list` register devices under a random permanent ID with a local name and group.
+- `node export`, `import` and `observe` exchange observations as validated JSON files. The default file holds no addresses, hardware IDs or names. `--detail` asks for consent first.
+- `node compare` and `comparisons` compare MTU, default routes, DNS state and active links of two devices offline, with a warning when the observations are too far apart.
+- MCP tools `nuntius_nodes`, `nuntius_node_observation` and `nuntius_node_comparisons`, all read-only.
+- CI on Windows, Linux (x64 and ARM64) and macOS (Intel and Apple silicon) with Go 1.23 and 1.27.
+
+### Changed
+
+- `info` on Windows runs its queries at the same time and takes about half as long.
+
+### Fixed
+
+- Two snapshots saved under the same name at the same time no longer share a temporary file. State files are flushed before they replace the previous version.
+
+### Compatibility
+
+- Snapshot schema 1, the existing CLI commands and all 16 earlier MCP tools are unchanged. No third-party dependency was added.
+
 ## 0.5.0
 
 ### Added

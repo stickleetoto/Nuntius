@@ -16,6 +16,7 @@ import (
 
 	"nuntius/internal/core/model"
 	"nuntius/internal/core/service"
+	"nuntius/internal/dnsprobe"
 	nuntiusmcp "nuntius/internal/mcp"
 	"nuntius/internal/platform"
 	"nuntius/internal/storage/jsonstore"
@@ -43,6 +44,7 @@ type App struct {
 	imports      service.ImportService
 	comparisons  service.ComparisonService
 	traces       service.TraceService
+	checks       service.CheckService
 }
 
 func New(out, errOut io.Writer) (*App, error) {
@@ -51,11 +53,12 @@ func New(out, errOut io.Writer) (*App, error) {
 		return nil, err
 	}
 	collector := platform.NewCollector()
-	pathProbe := platform.NewPathProbe()
 	store := jsonstore.New(root)
 	nodeStore := nodestore.New(root)
 	checkStore := nodestore.NewChecks(root)
 	nodes := service.NodeService{Storage: nodeStore, Observations: nodeStore}
+	budget := service.Budget{Slots: checkStore}
+	path := service.PathService{Probe: platform.NewPathProbe(), Budget: budget}
 	return &App{
 		in:           os.Stdin,
 		root:         root,
@@ -64,6 +67,13 @@ func New(out, errOut io.Writer) (*App, error) {
 		imports:      service.ImportService{Nodes: nodes, Observations: nodeStore},
 		comparisons:  service.ComparisonService{Nodes: nodes, Observations: nodeStore, Storage: nodeStore},
 		traces:       service.TraceService{Storage: checkStore, Nodes: nodeStore},
+		checks: service.CheckService{
+			Targets: service.TargetService{Storage: checkStore},
+			Path:    path,
+			DNS:     service.DNSService{Client: dnsprobe.Client{}, Storage: checkStore, Collector: platform.NewLinkCollector(), Budget: budget},
+			Nodes:   nodeStore,
+			Budget:  budget,
+		},
 
 		out:         out,
 		err:         errOut,
@@ -73,7 +83,7 @@ func New(out, errOut io.Writer) (*App, error) {
 		doctor:      service.DoctorService{Collector: collector, Timeout: 4 * time.Second},
 		watch:       service.WatchService{Collector: collector, Storage: store, History: store},
 		environment: service.EnvironmentService{Probe: platform.EnvironmentProbe{}},
-		path:        service.PathService{Probe: pathProbe, Budget: service.Budget{Slots: checkStore}},
+		path:        path,
 	}, nil
 }
 
@@ -114,7 +124,14 @@ func (a *App) Run(parent context.Context, args []string) error {
 			return err
 		}
 		return a.printValue(state, parsed.json)
+	case "target":
+		return a.runTarget(ctx, args[1:], parsed.json)
+	case "check":
+		return a.runCheck(ctx, args[1:], parsed.json)
 	case "dns":
+		if len(args) > 1 {
+			return a.runDNS(ctx, args[1:], parsed.json)
+		}
 		state, err := a.info.Get(ctx)
 		if err != nil {
 			return err
@@ -852,6 +869,8 @@ Usage:
   nuntius env [--show-wifi] [--json]
   nuntius info [--json] [--timeout 15s]
   nuntius dns [--json]
+  nuntius dns compare <name> [--resolver IP]... [--type a,aaaa] [--no-system] [--json]
+  nuntius dns resolver add|remove <IP> | list
   nuntius routes [--json]
   nuntius ports [--json]
   nuntius connections [--json]
@@ -865,6 +884,9 @@ Usage:
   nuntius trace diff <id|name> <id|name> [--json]
   nuntius traces [show|remove <id|name>] [--limit 10] [--json]
   nuntius path <host> [-4|-6] [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
+  nuntius target add <name> <host> --checks ping,trace,dns,tcp:443 [-4|-6]
+  nuntius target list | remove <name>
+  nuntius check <target name> [--json]
   nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
   nuntius history [--limit 10] [--json]
   nuntius node add|rename|group|list|observe|export|import|compare|comparisons
@@ -888,6 +910,10 @@ Path diagnostics:
   path combines ping quality and route tracing into one report.
   -4, -6 or --family ipv4|ipv6 picks the address family. A missing family is an error.
   trace --save keeps a route on this device. trace diff compares two saved routes.
+
+Targets and DNS:
+  target add approves a host and the only checks that may run against it. check runs them.
+  dns compare asks the system resolvers and those you named or approved, and no others.
 
 Devices:
   node add NAME registers this device with a random permanent ID. Nothing is sent anywhere.

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -121,23 +123,48 @@ func BuildObservation(nodeID string, state model.NetworkState, facts LinkFacts, 
 }
 
 func extendedDetail(state model.NetworkState, refs map[string]string, servers []string) *model.ExtendedDetail {
-	out := &model.ExtendedDetail{Hostname: state.Hostname, DNSServers: servers}
+	out := &model.ExtendedDetail{Hostname: hideMAC(state.Hostname)}
+	for _, server := range servers {
+		out.DNSServers = append(out.DNSServers, hideMAC(server))
+	}
 	for _, iface := range state.Interfaces {
-		link := model.ExtendedLink{Ref: refs[iface.Name], Name: iface.Name}
+		link := model.ExtendedLink{Ref: refs[iface.Name], Name: hideMAC(iface.Name)}
 		for _, address := range iface.Addresses {
-			link.Addresses = append(link.Addresses, address.CIDR)
+			link.Addresses = append(link.Addresses, hideMAC(address.CIDR))
 		}
 		out.Links = append(out.Links, link)
 	}
 	seen := map[string]bool{}
 	for _, route := range state.Routes {
-		if (route.Destination == "0.0.0.0/0" || route.Destination == "::/0") && route.Gateway != "" && !seen[route.Gateway] {
-			seen[route.Gateway] = true
-			out.Gateways = append(out.Gateways, route.Gateway)
+		gateway := hideMAC(route.Gateway)
+		if (route.Destination == "0.0.0.0/0" || route.Destination == "::/0") && gateway != "" && !seen[gateway] {
+			seen[gateway] = true
+			out.Gateways = append(out.Gateways, gateway)
 		}
 	}
 	sort.Strings(out.Gateways)
 	return out
+}
+
+var macText = regexp.MustCompile(`(?i)[0-9a-f]{12,}|([0-9a-f]{1,2}:){5}[0-9a-f]{1,2}|([0-9a-f]{2}[._-]){5}[0-9a-f]{2}|([0-9a-f]{4}\.){2}[0-9a-f]{4}`)
+
+// hideMAC removes hardware addresses from a name or address. Linux names USB
+// adapters after theirs, and an EUI-64 address holds it around the bytes ff:fe,
+// so only the network part of such an address is kept.
+func hideMAC(text string) string {
+	bare := text
+	if i := strings.IndexAny(text, "%/"); i >= 0 {
+		bare = text[:i]
+	}
+	ip, err := netip.ParseAddr(bare)
+	if err != nil {
+		return macText.ReplaceAllString(text, "(hidden)")
+	}
+	if raw := ip.As16(); ip.Is6() && raw[11] == 0xff && raw[12] == 0xfe {
+		network, _ := ip.Prefix(64)
+		return network.String()
+	}
+	return bare + macText.ReplaceAllString(text[len(bare):], "(hidden)")
 }
 
 // bestDefaultRoute prefers the interface the OS picks for outgoing traffic.

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func TestEgressOverridesRouteMetric(t *testing.T) {
 func TestExtendedObservationListsOnlyConsentedFields(t *testing.T) {
 	o := BuildObservation(NewID("node"), sampleState(), LinkFacts{Kinds: sampleKinds}, model.DetailExtended)
 	data, _ := json.Marshal(o)
-	for _, want := range []string{"secret-host", "192.168.7.21/24", "192.168.7.1", "enx00e04c680001"} {
+	for _, want := range []string{"secret-host", "192.168.7.21/24", "192.168.7.1", "wlan-kim"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("missing %q", want)
 		}
@@ -69,6 +70,40 @@ func TestExtendedObservationListsOnlyConsentedFields(t *testing.T) {
 		if strings.Contains(string(data), never) {
 			t.Errorf("extended export contains %q", never)
 		}
+	}
+}
+
+// Consent covers names and addresses, not the hardware address inside them.
+func TestExtendedObservationHidesEmbeddedMAC(t *testing.T) {
+	state := sampleState()
+	state.Hostname = "pi-00E04C680001"
+	state.Interfaces[1].Addresses = []model.IPAddress{
+		{CIDR: "fe80::2e0:4cff:fe68:1/64"}, {CIDR: "2001:db8:7:1:2e0:4cff:fe68:1/64"}, {CIDR: "2001:db8:7:1:1234:5678:9abc:def0/64"},
+	}
+	state.Interfaces[2].Name = "lan 00-e0-4c-68-00-01"
+	state.Routes = []model.Route{
+		{Destination: "::/0", Gateway: "fe80::2e0:4cff:fe68:9%enx00e04c680001", Interface: "enx00e04c680001"},
+		{Destination: "::/0", Gateway: "fe80::1%enx00e04c680001", Interface: "enx00e04c680001"},
+	}
+	state.DNS.Servers = []string{"fe80::2e0:4cff:fe68:9%3", "fd00::53"}
+	data, err := EncodeObservation(BuildObservation(NewID("node"), state, LinkFacts{Kinds: sampleKinds}, model.DetailExtended))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mac := range []string{"e04c68", "e0-4c", "4cff", "fe68"} {
+		if strings.Contains(strings.ToLower(string(data)), mac) {
+			t.Errorf("contains %q", mac)
+		}
+	}
+	o, err := DecodeObservation(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := o.Extended
+	got := fmt.Sprintf("%v %v %v %v %v", e.Hostname, e.Links[1], e.Links[2], e.Gateways, e.DNSServers)
+	const want = "pi-(hidden) {ethernet-1 enx(hidden) [fe80::/64 2001:db8:7:1::/64 2001:db8:7:1:1234:5678:9abc:def0/64]} {other-1 lan (hidden) []} [fe80::/64 fe80::1%enx(hidden)] [fe80::/64 fd00::53]"
+	if got != want {
+		t.Errorf("\n got %s\nwant %s", got, want)
 	}
 }
 

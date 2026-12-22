@@ -151,6 +151,11 @@ func TestDetailedExportNeedsConsent(t *testing.T) {
 	if data, _ := os.ReadFile(path); !bytes.Contains(data, []byte("same-host")) {
 		t.Fatalf("%s", data)
 	}
+	// Scripts skip the question, not the list of added fields.
+	d.run(t, "node", "export", "--detail", "--yes", "--force", "--out", path)
+	if notice := d.err.String(); !strings.Contains(notice, path) || !strings.Contains(notice, "IP addresses") || strings.Contains(notice, "Type yes") {
+		t.Fatal(notice)
+	}
 }
 
 func TestConsentPromptStopsWithContext(t *testing.T) {

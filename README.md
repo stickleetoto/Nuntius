@@ -89,7 +89,7 @@ nuntius node compare desktop pi --save
 
 - `node add` creates a random permanent ID. Renaming the device or its host does not change it.
 - A normal export contains link kinds, MTU, link state, whether a default route exists, and how many DNS servers are set. It contains no IP or MAC address, host name, interface name, Wi-Fi name or process name.
-- `node export --detail` lists the extra fields and the file path, then waits for you to type `yes`. Any other answer writes nothing. Scripts can confirm with `--yes`.
+- `node export --detail` lists the extra fields and the file path, then waits for you to type `yes`. Any other answer writes nothing. Scripts can confirm with `--yes`, which still prints the list. MAC addresses inside interface names and IPv6 addresses are removed.
 - `node import` accepts files and directories, checks every field, and stores the same observation once. A new device gets a name derived from its ID.
 - `node compare` uses the most recent pair taken within 10 minutes of each other (`--max-skew`). Without such a pair it compares the closest two and says so. A value that could not be collected is `unknown`, never a difference.
 - An existing export file is kept unless you pass `--force`.

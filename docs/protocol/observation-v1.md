@@ -43,7 +43,7 @@ All fields above are required except `routes.*.link`.
 | `dns.status` | `configured`, `none`, or `unknown`. Windows placeholder resolvers (`fec0::/10`) are not counted |
 | `missing[].reason` | `collector_failed`, `unresolved`, `not_reported`. Error text is never included |
 
-`extended` appears only with `"detail": "extended"`. It may hold `hostname`, `links` (`ref`, `name`, `addresses`), `default_gateways` and `dns_servers`. Neither level contains MAC addresses, Wi-Fi names, ports, connections or processes.
+`extended` appears only with `"detail": "extended"`. It may hold `hostname`, `links` (`ref`, `name`, `addresses`), `default_gateways` and `dns_servers`. Neither level contains MAC addresses, Wi-Fi names, ports, connections or processes. A MAC address inside a name is replaced by `(hidden)`, so `enx00005e005301` becomes `enx(hidden)`. An EUI-64 IPv6 address, which is built from a MAC address, is reduced to its `/64` network.
 
 ## Reader rules
 

@@ -175,8 +175,9 @@ func (a *App) nodeExport(ctx context.Context, args []string, jsonMode bool) erro
 	detail := model.DetailBasic
 	if o.flags["--detail"] {
 		detail = model.DetailExtended
+		fmt.Fprintf(a.err, detailNotice, path)
 		if !o.flags["--yes"] {
-			if err := a.confirmDetail(ctx, path); err != nil {
+			if err := a.confirm(ctx, "Type yes to continue: "); err != nil {
 				return err
 			}
 		}
@@ -210,19 +211,23 @@ func (a *App) nodeExport(ctx context.Context, args []string, jsonMode bool) erro
 	return nil
 }
 
-var errDeclined = errors.New("export cancelled; no file was written")
-
-// confirmDetail runs before anything is collected. Only an explicit yes counts,
-// so closed or redirected input declines.
-func (a *App) confirmDetail(ctx context.Context, path string) error {
-	fmt.Fprintf(a.err, `A detailed export adds these fields to the file:
+const detailNotice = `A detailed export adds these fields to the file:
   - host name
   - interface names and their IP addresses
   - default gateway addresses
   - DNS server addresses
 It does not add MAC addresses, Wi-Fi names, ports, connections or processes.
+Names and IPv6 addresses that contain a MAC address are shortened.
 File: %s
-Anyone who receives the file can read these values. Type yes to continue: `, path)
+Anyone who receives the file can read these values.
+`
+
+var errDeclined = errors.New("cancelled; nothing was changed")
+
+// confirm runs before anything is collected or deleted. Only an explicit yes
+// counts, so closed or redirected input declines.
+func (a *App) confirm(ctx context.Context, question string) error {
+	fmt.Fprint(a.err, question)
 	answer := make(chan string, 1)
 	go func() {
 		line, _ := bufio.NewReader(a.in).ReadString('\n')

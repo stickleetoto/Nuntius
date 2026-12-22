@@ -87,7 +87,7 @@ func TestToolListKeepsEarlierTools(t *testing.T) {
 		}
 		defs[name] = tool["inputSchema"].(map[string]any)
 	}
-	for _, name := range strings.Fields("env history info dns routes ports connections snapshot list_snapshots show_snapshot diff doctor ping trace path watch_once nodes node_observation node_comparisons") {
+	for _, name := range strings.Fields("env history info dns routes ports connections snapshot list_snapshots show_snapshot diff doctor ping trace path watch_once nodes node_observation node_comparisons targets check traces saved_trace trace_diff") {
 		if defs["nuntius_"+name]["type"] != "object" {
 			t.Errorf("nuntius_%s is missing or has no object schema", name)
 		}

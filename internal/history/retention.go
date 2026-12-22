@@ -146,6 +146,11 @@ func (s *Store) Expired(ctx context.Context, now time.Time) ([]Removal, error) {
 // Clean removes expired days. Append refuses entries that old, so nothing can
 // arrive between a preview and the removal.
 func (s *Store) Clean(ctx context.Context, now time.Time) ([]Removal, error) {
+	release, err := s.maintenance(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	return s.expired(ctx, now, true)
 }
 
@@ -162,7 +167,7 @@ func (s *Store) expired(ctx context.Context, now time.Time, remove bool) ([]Remo
 	for _, id := range nodes {
 		if remove {
 			// Raw data must not disappear before it is summarized.
-			if _, err := s.Rollup(ctx, id); err != nil {
+			if _, err := s.rollup(ctx, id); err != nil {
 				return out, err
 			}
 		}

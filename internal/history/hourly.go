@@ -149,6 +149,15 @@ func (s *Store) summaryPath(nodeID string, day time.Time) (string, error) {
 // Rollup brings the summaries of one device up to date. Days whose raw data
 // has expired keep the summary they have.
 func (s *Store) Rollup(ctx context.Context, nodeID string) (updated int, err error) {
+	release, err := s.maintenance(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return s.rollup(ctx, nodeID)
+}
+
+func (s *Store) rollup(ctx context.Context, nodeID string) (updated int, err error) {
 	log, err := s.log(nodeID, Measurements)
 	if err != nil {
 		return 0, err

@@ -1,0 +1,233 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"nuntius/internal/core/model"
+)
+
+type fixedState struct{ state model.NetworkState }
+
+func (f fixedState) Collect(context.Context) (model.NetworkState, error) { return f.state, nil }
+
+type fixedLinks map[string]model.LinkKind
+
+func (f fixedLinks) Kinds(context.Context, []model.NetworkInterface) map[string]model.LinkKind {
+	return f
+}
+func (fixedLinks) Egress(context.Context, []model.NetworkInterface) (string, string) { return "", "" }
+
+// device is one simulated installation with its own state directory.
+type device struct {
+	*App
+	out, err *bytes.Buffer
+}
+
+func newDevice(t *testing.T, state model.NetworkState) device {
+	t.Helper()
+	t.Setenv("NUNTIUS_HOME", t.TempDir())
+	d := device{out: &bytes.Buffer{}, err: &bytes.Buffer{}}
+	app, err := New(d.out, d.err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.App = app
+	d.in = strings.NewReader("")
+	d.observations.Collector = fixedState{state}
+	d.observations.Inspector = fixedLinks{"eth0": model.LinkEthernet}
+	return d
+}
+
+func (d device) run(t *testing.T, args ...string) string {
+	t.Helper()
+	d.out.Reset()
+	d.err.Reset()
+	if err := d.Run(context.Background(), args); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, d.err)
+	}
+	return d.out.String()
+}
+
+func (d device) fail(t *testing.T, args ...string) error {
+	t.Helper()
+	d.out.Reset()
+	d.err.Reset()
+	err := d.Run(context.Background(), args)
+	if err == nil {
+		t.Fatalf("%v succeeded: %s", args, d.out)
+	}
+	return err
+}
+
+func hostState(os, arch string, mtu int, at time.Time, warnings ...string) model.NetworkState {
+	return model.NetworkState{
+		CapturedAt: at, Hostname: "same-host", OS: os, Arch: arch,
+		Interfaces: []model.NetworkInterface{{Name: "eth0", MTU: mtu, Flags: []string{"up"}, Addresses: []model.IPAddress{{CIDR: "192.0.2.10/24"}}}},
+		Routes:     []model.Route{{Destination: "0.0.0.0/0", Gateway: "192.0.2.1", Interface: "eth0"}},
+		DNS:        model.DNSConfig{Servers: []string{"192.0.2.53"}},
+		Warnings:   warnings,
+	}
+}
+
+// The v0.6 roadmap scenario: files from two devices with the same host name are
+// imported from one directory and compared offline.
+func TestOfflineComparisonOfTwoDevices(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	shared := t.TempDir()
+	windows := newDevice(t, hostState("windows", "amd64", 1500, now))
+	pi := newDevice(t, hostState("linux", "arm64", 1280, now.Add(-2*time.Minute), "dns: failed"))
+	for name, d := range map[string]device{"windows": windows, "pi": pi} {
+		d.run(t, "node", "add", "me")
+		d.run(t, "node", "export", "--out", filepath.Join(shared, name+".json"))
+	}
+
+	reader := newDevice(t, model.NetworkState{})
+	first := reader.run(t, "node", "import", shared)
+	if strings.Count(first, "New device registered") != 2 {
+		t.Fatal(first)
+	}
+	if again := reader.run(t, "node", "import", shared); strings.Count(again, "already stored") != 2 {
+		t.Fatal(again)
+	}
+	var nodes []model.NodeSummary
+	if err := json.Unmarshal([]byte(reader.run(t, "node", "list", "--json")), &nodes); err != nil || len(nodes) != 2 {
+		t.Fatal(nodes, err)
+	}
+	for _, node := range nodes {
+		if node.Observations != 1 || node.Local {
+			t.Fatalf("%#v", node)
+		}
+		reader.run(t, "node", "rename", node.ID, node.OS)
+	}
+
+	var c model.NodeComparison
+	if err := json.Unmarshal([]byte(reader.run(t, "node", "compare", "windows", "linux", "--save", "--json")), &c); err != nil {
+		t.Fatal(err)
+	}
+	status := map[string]model.ComparisonStatus{}
+	for _, item := range c.Items {
+		status[item.Field] = item.Status
+	}
+	if status["ipv4.mtu"] != model.ComparisonDifferent || status["ipv4.link_kind"] != model.ComparisonSame || status["dns.status"] != model.ComparisonUnknown {
+		t.Fatal(status)
+	}
+	if len(c.B.Missing) != 1 || c.B.Missing[0].Field != "dns" || c.SkewSeconds != 120 {
+		t.Fatalf("%#v", c.B)
+	}
+	if out := reader.run(t, "node", "compare", "windows", "linux", "--max-skew", "1m"); !strings.Contains(out, "Warning: Observations are 2m0s apart") {
+		t.Fatal(out)
+	}
+	if out := reader.run(t, "node", "comparisons"); strings.Count(out, "ipv4.mtu") != 1 {
+		t.Fatal(out)
+	}
+}
+
+func TestDetailedExportNeedsConsent(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	d.run(t, "node", "add", "pi")
+	path := filepath.Join(t.TempDir(), "detail.json")
+	for _, answer := range []string{"", "\n", "no\n", "y\n", "yes please\n"} {
+		d.in = strings.NewReader(answer)
+		if err := d.fail(t, "node", "export", "--detail", "--out", path); !errors.Is(err, errDeclined) {
+			t.Fatal(err)
+		}
+		if prompt := d.err.String(); !strings.Contains(prompt, path) || !strings.Contains(prompt, "IP addresses") {
+			t.Fatal(prompt)
+		}
+		if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 0 {
+			t.Fatalf("answer %q left %v", answer, entries)
+		}
+	}
+	d.in = strings.NewReader("yes\n")
+	d.run(t, "node", "export", "--detail", "--out", path)
+	if data, _ := os.ReadFile(path); !bytes.Contains(data, []byte("same-host")) {
+		t.Fatalf("%s", data)
+	}
+}
+
+func TestConsentPromptStopsWithContext(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	d.run(t, "node", "add", "pi")
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	d.in = reader
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "detail.json")
+	if err := d.Run(ctx, []string{"node", "export", "--detail", "--out", path}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("timed out prompt wrote a file")
+	}
+}
+
+func TestExportKeepsExistingFile(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	d.run(t, "node", "add", "pi")
+	path := filepath.Join(t.TempDir(), "out.json")
+	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.fail(t, "node", "export", "--out", path)
+	if data, _ := os.ReadFile(path); string(data) != "keep" {
+		t.Fatalf("%s", data)
+	}
+	d.run(t, "node", "export", "--out", path, "--force")
+	if data, _ := os.ReadFile(path); !bytes.Contains(data, []byte(model.ObservationFormat)) || bytes.Contains(data, []byte("192.0.2")) {
+		t.Fatalf("%s", data)
+	}
+	// Without --out the file goes to the Nuntius directory.
+	d.run(t, "node", "export")
+	if entries, err := os.ReadDir(filepath.Join(d.root, "exports")); err != nil || len(entries) != 1 {
+		t.Fatal(entries, err)
+	}
+}
+
+func TestImportReportsEachBadFile(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	d.run(t, "node", "add", "pi")
+	dir := t.TempDir()
+	d.run(t, "node", "export", "--out", filepath.Join(dir, "a.json"))
+	if err := os.WriteFile(filepath.Join(dir, "b.json"), []byte(`{"format":"nuntius.observation","schema_version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.fail(t, "node", "import", dir); !strings.Contains(err.Error(), "1 of 2") {
+		t.Fatal(err)
+	}
+	if !strings.Contains(d.out.String(), "imported") || !strings.Contains(d.err.String(), "/node_id: required field is missing") {
+		t.Fatal(d.out, d.err)
+	}
+	d.fail(t, "node", "import", dir, "--name", "two")
+	d.fail(t, "node", "import", filepath.Join(dir, "missing.json"))
+	d.fail(t, "node", "import", t.TempDir())
+}
+
+func TestNodeCommandErrors(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	for _, args := range [][]string{
+		{}, {"unknown"}, {"add"}, {"add", "a", "b"}, {"add", "a", "--id", "1"}, {"rename", "a"}, {"rename", "none", "b"},
+		{"group", "a"}, {"group", "a", "b", "--clear"}, {"list", "x"}, {"observe"}, {"export"}, {"export", "--yes"},
+		{"import"}, {"compare", "a"}, {"compare", "a", "b", "--max-skew", "0s"}, {"comparisons", "--limit", "0"},
+	} {
+		d.fail(t, append([]string{"node"}, args...)...)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(d.root, "node", "observations")); len(entries) != 0 {
+		t.Fatal(entries)
+	}
+	if out := d.run(t, "node", "list", "--json"); strings.TrimSpace(out) != "[]" {
+		t.Fatal(out)
+	}
+}

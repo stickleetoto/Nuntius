@@ -6,9 +6,8 @@ PASS means that the acceptance criterion was checked by a test or a recorded run
 
 | Status | Count |
 | --- | ---: |
-| PASS | 33 |
+| PASS | 36 |
 | PARTIAL | 4 |
-| IN PROGRESS | 3 |
 | PLANNED | 110 |
 | **Total** | 150 |
 
@@ -21,11 +20,11 @@ Specification: [v0.6.md](../roadmap/v0.6.md). Depends on v0.5.
 | 0.6-01 | 장치 ID | PASS | 1ea10b3 e511157 935527a | `TestIdentitySurvivesRestartAndRename`, `TestConcurrentFirstUseCreatesOneIdentity` |  |
 | 0.6-02 | 별칭 관리 | PASS | 8209058 73e9c17 1dd7b05 3138ae4 96602df 0eb9d3c b275602 | `TestNodeRegistration`, `TestNodeCommandErrors` | QA found look-alike Korean names in different Unicode forms; fix in progress |
 | 0.6-03 | 수집 범위 | PASS | 459097f 733250a | `TestBasicObservationHoldsNoIdentifiers`, `scripts/smoke.sh` |  |
-| 0.6-04 | 상세 수집 동의 | IN PROGRESS | 73e9c17 a13e03b 8259070 | `TestDetailedExportNeedsConsent` | QA: the consent text says no MAC addresses, but IPv6 addresses can contain one; fix in progress |
+| 0.6-04 | 상세 수집 동의 | PASS | 8259070 | `TestDetailedExportNeedsConsent`, `TestExtendedObservationHidesEmbeddedMAC` | Findings of the review are fixed |
 | 0.6-05 | 교환 형식 | PASS | 698cbce 57788ec fe3dd2a a781fc4 8a345f4 b8749b5 | `TestDecodeNamesEveryMissingField`, `TestDecodeRejectsInvalidValues` | Fuzzed for 9,497 executions in Linux without a failure |
 | 0.6-06 | 파일 내보내기 | PASS | 68d60aa 73e9c17 b8749b5 | `TestFailedWriteKeepsPreviousFile`, `TestExportKeepsExistingFile` | QA killed 150 exports by hand; the target file was never damaged |
-| 0.6-07 | 파일 가져오기 | IN PROGRESS | 698cbce 73e9c17 a781fc4 8a345f4 4e528e5 26e5022 8d2b014 6fd7771 54c11c0 0cf7f37 b8749b5 b275602 | `TestObservationsAreStoredOnce`, `TestImportReportsEachBadFile` | QA: import of a named pipe hangs, parallel imports of a new device can fail; fix in progress |
-| 0.6-08 | 장치 간 비교 | IN PROGRESS | ed0512f a13e03b 6ee9efa 7c80e5d | `TestCompareObservations`, `TestOfflineComparisonOfTwoDevices` | QA: a full-tunnel VPN is reported as the physical link; fix in progress |
+| 0.6-07 | 파일 가져오기 | PASS | a781fc4 8a345f4 4e528e5 26e5022 8d2b014 6fd7771 54c11c0 0cf7f37 b8749b5 b275602 | `TestObservationsAreStoredOnce`, `TestParallelImportsRegisterOnce`, `TestImportRefusesNamedPipe` | Findings of the review are fixed |
+| 0.6-08 | 장치 간 비교 | PASS | 6ee9efa 7c80e5d | `TestOfflineComparisonOfTwoDevices`, `TestFullTunnelIsTheDefaultLink` | Findings of the review are fixed |
 | 0.6-09 | 수집기 검증 | PARTIAL | e5c222b | `TestNativeLinkCollection`, Korean WLAN fixture | Service-stopped case measured on Korean Windows. Connected Wi-Fi and a physical Mac are BLOCKED: no hardware |
 | 0.6-10 | 로컬 MCP 조회 | PASS | 172f287 8695a9d 7c80e5d | `TestNodeTools` |  |
 
@@ -69,7 +68,7 @@ Specification: [v0.9.md](../roadmap/v0.9.md). Depends on v0.8.
 
 | ID | Requirement | Status | Commits | Tests | Verification and remaining issues |
 | --- | --- | --- | --- | --- | --- |
-| 0.9-01 | 빌드 재현 | PASS | e813aa2 0aee385 9f32f21 7375337 b2c98d3 0e6e254 | `TestBuildIsReproducible`, `TestPackIsDeterministic` | The archives built on Windows, Linux and macOS runners had the same hashes |
+| 0.9-01 | 빌드 재현 | PASS | e813aa2 0aee385 9f32f21 7375337 b2c98d3 0e6e254 db5993c | `TestBuildIsReproducible`, `TestPackIsDeterministic` | The archives built on Windows, Linux and macOS runners had the same hashes |
 | 0.9-02 | 배포 서명 | PARTIAL | 1ede9a0 4c585a1 7375337 c3579be 9ff2f20 823d90e 0e6e254 9aadffd | `TestSignedReleaseVerifies`, `TestTamperedReleaseFails`, `TestSignatureForAnotherPurposeFails` | Changed files fail the check. Only a temporary key was used: there is no release key, so nothing is signed |
 | 0.9-03 | 구성 명세 | PASS | 43089d5 7093fce 0aee385 9f32f21 | `TestComponentList`, `TestProvenanceIsReportedSafely` | `provenance.json` links the hash of each program to its commit |
 | 0.9-04 | Homebrew | PASS | 7555e9a 9f32f21 7375337 9ff2f20 | `TestCatalogs` | Installed and removed on Intel and Apple silicon runners |
@@ -78,7 +77,7 @@ Specification: [v0.9.md](../roadmap/v0.9.md). Depends on v0.8.
 | 0.9-07 | RPM 배포 | PASS | a37ec1f 4d5a2d5 052ca11 7375337 9ff2f20 9d2dd08 2c65b56 3e6f2f5 9aadffd | `TestRPMPackages` | Installed, upgraded and removed on Fedora, amd64 and arm64. Snapshots stay |
 | 0.9-08 | 서비스 등록 | PASS | 2611775 78b2a07 28f54fd 58c541f d2203bf 8105334 7375337 cb9b95e 0f6140d 8318755 e50fdd5 f9efa4c 9d2dd08 ac0c64c 9f05e83 45c5f08 fbf4c81 8f9b443 49a854a df37e73 ec21a36 fcfeb98 2c65b56 947d6e9 d9a5594 9aadffd b548b53 8e7b50a | `TestRealServiceCycle`, `TestServiceInstallStartsNothing`, `TestPackagesStartNothing`, `TestProtectHomeRemovesForeignRights` | Real systemd, launchd and Windows services on GitHub runners. No process runs after an installation |
 | 0.9-09 | 업데이트 사전 점검 | PASS | 208aa7f 3c53c27 81b84ac 4c585a1 0f6140d ab1c25b 8f9b443 | `TestIncompatibleReleaseChangesNothing`, `TestCheckReportsWithoutChanging`, `TestElevatedUpdateNeedsSafeDirectories` | The elevated case ran in the real service tests on Linux and Windows runners |
-| 0.9-10 | 복귀 절차 | PASS | 23e53d2 269bf8d 22b1b18 81b84ac 4c585a1 7375337 0f6140d b2c98d3 e50fdd5 8f9b443 49a854a ec21a36 | `TestFailedStartReturnsToPreviousVersion`, `TestRealServiceUpdate`, `TestUpdateWithRealAgentAndHub`, `TestInterruptedUpdateIsReportedAndFinished` | The previous version reports again after the new one failed to start |
+| 0.9-10 | 복귀 절차 | PASS | 23e53d2 269bf8d 22b1b18 81b84ac 4c585a1 7375337 0f6140d b2c98d3 e50fdd5 8f9b443 49a854a ec21a36 db5993c | `TestFailedStartReturnsToPreviousVersion`, `TestRealServiceUpdate`, `TestUpdateWithRealAgentAndHub`, `TestInterruptedUpdateIsReportedAndFinished` | The previous version reports again after the new one failed to start |
 
 ## v1.0
 

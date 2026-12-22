@@ -1,0 +1,385 @@
+package hub
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"nuntius/internal/core/model"
+	"nuntius/internal/core/service"
+	"nuntius/internal/hubapi"
+	"nuntius/internal/pki"
+	"nuntius/internal/storage/hubstore"
+)
+
+var ctx = context.Background()
+
+type testHub struct {
+	t      *testing.T
+	store  *hubstore.Store
+	admin  Admin
+	server *Server
+	// skew moves the hub clock.
+	skew atomic.Int64
+}
+
+func startHub(t *testing.T, limits Limits) *testHub {
+	t.Helper()
+	h := &testHub{t: t, store: hubstore.New(t.TempDir())}
+	now := func() time.Time { return time.Now().Add(time.Duration(h.skew.Load())) }
+	h.admin = Admin{Store: h.store, Actor: "tester", Now: now}
+	if _, err := h.admin.Init(ctx, nil, DefaultCertDays); err != nil {
+		t.Fatal(err)
+	}
+	server, err := New(ctx, Options{Store: h.store, Listen: "127.0.0.1:0", EnrollListen: "127.0.0.1:0", Limits: limits, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.server = server
+	run, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- server.Run(run) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	return h
+}
+
+type testDevice struct {
+	id     string
+	client *http.Client
+}
+
+func client(config *tls.Config) *http.Client {
+	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: config}}
+}
+
+func post(t *testing.T, c *http.Client, url string, body, into any) (int, string) {
+	t.Helper()
+	data, ok := body.([]byte)
+	if !ok {
+		data, _ = json.Marshal(body)
+	}
+	response, err := c.Post(url, "application/json", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	text, _ := io.ReadAll(response.Body)
+	if response.StatusCode == http.StatusOK {
+		if err := json.Unmarshal(text, into); err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, ""
+	}
+	var failure hubapi.ErrorResponse
+	if err := json.Unmarshal(text, &failure); err != nil {
+		t.Fatalf("%d %s", response.StatusCode, text)
+	}
+	return response.StatusCode, failure.Code
+}
+
+func (h *testHub) code(o CodeOptions) string {
+	h.t.Helper()
+	if o.Lifetime == 0 {
+		o.Lifetime = DefaultCodeLifetime
+	}
+	code, _, err := h.admin.CreateCode(ctx, o)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return code
+}
+
+func (h *testHub) enroll(code, id string) (*testDevice, int, string) {
+	h.t.Helper()
+	key, _ := pki.NewKey()
+	request, _ := pki.NewRequest(key)
+	_, fingerprint, err := ParseCode(code)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	c := client(pki.PinnedConfig(fingerprint, "127.0.0.1"))
+	h.t.Cleanup(c.CloseIdleConnections)
+	var response hubapi.EnrollResponse
+	status, failure := post(h.t, c, "https://"+h.server.EnrollAddr().String()+hubapi.PathEnroll,
+		hubapi.EnrollRequest{Protocol: hubapi.Protocol, Code: code, NodeID: id, OS: "linux", Arch: "arm64", Request: request}, &response)
+	if status != http.StatusOK {
+		return nil, status, failure
+	}
+	return &testDevice{id: id, client: h.client(response.Certificate, key)}, status, ""
+}
+
+func (h *testHub) client(certificate string, key any) *http.Client {
+	h.t.Helper()
+	chain, err := pki.DecodeCertificates([]byte(certificate))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	authority, _ := h.store.Authority(ctx)
+	c := client(&tls.Config{RootCAs: authority.Pool(), ServerName: "localhost", MinVersion: tls.VersionTLS13,
+		Certificates: []tls.Certificate{{Certificate: [][]byte{chain[0].Raw}, PrivateKey: key}}})
+	h.t.Cleanup(c.CloseIdleConnections)
+	return c
+}
+
+func observation(t *testing.T, node string) json.RawMessage {
+	t.Helper()
+	o := service.BuildObservation(node, model.NetworkState{CapturedAt: time.Now(), OS: "linux", Arch: "arm64"}, service.LinkFacts{}, model.DetailBasic)
+	data, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func (h *testHub) report(d *testDevice, observations ...json.RawMessage) (hubapi.ReportResponse, int, string) {
+	h.t.Helper()
+	var response hubapi.ReportResponse
+	status, code := post(h.t, d.client, "https://"+h.server.ReportAddr().String()+hubapi.PathReport,
+		hubapi.ReportRequest{Protocol: hubapi.Protocol, SentAt: time.Now(), IntervalSeconds: 60, Observations: observations}, &response)
+	return response, status, code
+}
+
+func (h *testHub) mustEnroll(alias string) *testDevice {
+	h.t.Helper()
+	d, status, code := h.enroll(h.code(CodeOptions{Alias: alias}), service.NewID(service.NodeIDPrefix))
+	if d == nil {
+		h.t.Fatal(status, code)
+	}
+	return d
+}
+
+func (h *testHub) refusals(reason string) (n int) {
+	h.t.Helper()
+	entries, err := h.store.Audit(ctx, 1000)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Outcome == OutcomeRefused && e.Reason == reason {
+			n++
+		}
+	}
+	return n
+}
+
+func TestCodeWorksOnce(t *testing.T) {
+	h := startHub(t, Limits{})
+	code := h.code(CodeOptions{Alias: "pi"})
+	if d, status, failure := h.enroll(code, service.NewID("node")); d == nil {
+		t.Fatal(status, failure)
+	}
+	if _, status, failure := h.enroll(code, service.NewID("node")); status != http.StatusForbidden || failure != hubapi.CodeRefused {
+		t.Fatal(status, failure)
+	}
+	late := h.code(CodeOptions{Alias: "late"})
+	h.skew.Store(int64(DefaultCodeLifetime + time.Second))
+	if _, status, _ := h.enroll(late, service.NewID("node")); status != http.StatusForbidden {
+		t.Fatal(status)
+	}
+	if h.refusals("used_code") != 1 || h.refusals("expired_code") != 1 {
+		t.Fatal("refusals are missing from the audit trail")
+	}
+	entries, _ := h.store.Audit(ctx, 1000)
+	text, _ := json.Marshal(entries)
+	secret, _, _ := ParseCode(code)
+	if strings.Contains(string(text), secret) {
+		t.Fatal("audit trail contains the code")
+	}
+}
+
+func TestCodeCannotTakeOverDevice(t *testing.T) {
+	h := startHub(t, Limits{})
+	d := h.mustEnroll("pi")
+	if _, status, _ := h.enroll(h.code(CodeOptions{Alias: "other"}), d.id); status != http.StatusForbidden {
+		t.Fatal(status)
+	}
+	again := h.code(CodeOptions{Node: "pi"})
+	if _, status, _ := h.enroll(again, service.NewID("node")); status != http.StatusForbidden {
+		t.Fatal(status)
+	}
+	replaced, status, failure := h.enroll(again, d.id)
+	if replaced == nil {
+		t.Fatal(status, failure)
+	}
+	if _, status, code := h.report(d, observation(t, d.id)); status != http.StatusForbidden || code != hubapi.CodeRevoked {
+		t.Fatal("previous certificate still works", status, code)
+	}
+	if _, status, code := h.report(replaced, observation(t, d.id)); status != http.StatusOK {
+		t.Fatal(status, code)
+	}
+}
+
+func TestReportResults(t *testing.T) {
+	h := startHub(t, Limits{})
+	d := h.mustEnroll("pi")
+	first := observation(t, d.id)
+	response, status, code := h.report(d, first, first, observation(t, service.NewID("node")), json.RawMessage(`{"schema_version":1}`))
+	if status != http.StatusOK {
+		t.Fatal(status, code)
+	}
+	want := []hubapi.ResultStatus{hubapi.Stored, hubapi.Duplicate, hubapi.Rejected, hubapi.Rejected}
+	for i, r := range response.Results {
+		if r.Status != want[i] {
+			t.Fatalf("%d: %+v", i, r)
+		}
+	}
+	if len(response.Results) != len(want) {
+		t.Fatal(response.Results)
+	}
+}
+
+func TestRevocationEndsOpenConnection(t *testing.T) {
+	h := startHub(t, Limits{})
+	d := h.mustEnroll("pi")
+	if _, status, code := h.report(d, observation(t, d.id)); status != http.StatusOK {
+		t.Fatal(status, code)
+	}
+	if _, err := h.admin.Revoke(ctx, "pi"); err != nil {
+		t.Fatal(err)
+	}
+	if _, status, code := h.report(d, observation(t, d.id)); status != http.StatusForbidden || code != hubapi.CodeRevoked {
+		t.Fatal(status, code)
+	}
+	nodes, err := Status(ctx, h.store, time.Now())
+	if err != nil || nodes[0].Connection != model.ConnectionRevoked || nodes[0].Reports != 1 {
+		t.Fatal(nodes, err)
+	}
+}
+
+func TestRenewalKeepsOldCertificateUntilNewOneIsUsed(t *testing.T) {
+	h := startHub(t, Limits{RequestsPerMinute: 600, BytesPerMinute: 1 << 20, EnrollPerMinute: 10})
+	d := h.mustEnroll("pi")
+	renew := func() *testDevice {
+		key, _ := pki.NewKey()
+		request, _ := pki.NewRequest(key)
+		var response hubapi.RenewResponse
+		if status, code := post(t, d.client, "https://"+h.server.ReportAddr().String()+hubapi.PathRenew,
+			hubapi.RenewRequest{Protocol: hubapi.Protocol, Request: request}, &response); status != http.StatusOK {
+			t.Fatal(status, code)
+		}
+		return &testDevice{id: d.id, client: h.client(response.Certificate, key)}
+	}
+	lost := renew()
+	if _, status, _ := h.report(d, observation(t, d.id)); status != http.StatusOK {
+		t.Fatal("a lost renewal locked the device out")
+	}
+	renewed := renew()
+	if _, status, _ := h.report(lost, observation(t, d.id)); status != http.StatusForbidden {
+		t.Fatal("abandoned renewal still works")
+	}
+	if _, status, _ := h.report(renewed, observation(t, d.id)); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	if _, status, _ := h.report(d, observation(t, d.id)); status != http.StatusForbidden {
+		t.Fatal("replaced certificate still works")
+	}
+}
+
+func TestReportPortNeedsHubCertificate(t *testing.T) {
+	h := startHub(t, Limits{})
+	authority, _ := h.store.Authority(ctx)
+	foreign, _ := pki.NewAuthority(time.Now())
+	stranger, err := foreign.IssueServer([]string{"x"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, certificates := range map[string][]tls.Certificate{"none": nil, "foreign": {stranger}} {
+		c := client(&tls.Config{RootCAs: authority.Pool(), ServerName: "localhost",
+			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				if len(certificates) == 0 {
+					return &tls.Certificate{}, nil
+				}
+				return &certificates[0], nil
+			}})
+		if response, err := c.Post("https://"+h.server.ReportAddr().String()+hubapi.PathReport, "application/json", strings.NewReader("{}")); err == nil {
+			response.Body.Close()
+			t.Fatal(name, "accepted")
+		}
+	}
+}
+
+func TestLimitsArePerDevice(t *testing.T) {
+	h := startHub(t, Limits{RequestsPerMinute: 6, BytesPerMinute: 1 << 20, EnrollPerMinute: 10})
+	noisy, quiet := h.mustEnroll("noisy"), h.mustEnroll("quiet")
+	limited := false
+	for range 5 {
+		_, status, _ := h.report(noisy, observation(t, noisy.id))
+		limited = limited || status == http.StatusTooManyRequests
+	}
+	if !limited {
+		t.Fatal("no limit")
+	}
+	if _, status, code := h.report(quiet, observation(t, quiet.id)); status != http.StatusOK {
+		t.Fatal(status, code)
+	}
+	if h.refusals(hubapi.CodeLimited) != 1 {
+		t.Fatal("repeated refusals were not grouped")
+	}
+}
+
+func TestBadRequests(t *testing.T) {
+	h := startHub(t, Limits{RequestsPerMinute: 600, BytesPerMinute: 64 << 20, EnrollPerMinute: 60})
+	d := h.mustEnroll("pi")
+	url := "https://" + h.server.ReportAddr().String() + hubapi.PathReport
+	for name, c := range map[string]struct {
+		body   string
+		status int
+		code   string
+	}{
+		"not json":     {"{", 400, hubapi.CodeInvalid},
+		"wrong type":   {`{"protocol":1,"observations":3}`, 400, hubapi.CodeInvalid},
+		"new protocol": {`{"protocol":2}`, 400, hubapi.CodeProtocol},
+		"empty":        {`{"protocol":1}`, 400, hubapi.CodeInvalid},
+		"too large":    {strings.Repeat(" ", hubapi.MaxReportBytes+1), 413, hubapi.CodeInvalid},
+	} {
+		if status, code := post(t, d.client, url, []byte(c.body), nil); status != c.status || code != c.code {
+			t.Errorf("%s: %d %s", name, status, code)
+		}
+	}
+}
+
+func TestRemoteListeningIsExplicit(t *testing.T) {
+	for _, c := range []struct {
+		address string
+		remote  bool
+		hosts   []string
+		ok      bool
+	}{
+		{"127.0.0.1:1", false, nil, true},
+		{"[::1]:1", false, nil, true},
+		{"0.0.0.0:1", false, []string{"hub.test"}, false},
+		{":1", false, []string{"hub.test"}, false},
+		{"0.0.0.0:1", true, nil, false},
+		{"0.0.0.0:1", true, []string{"localhost"}, false},
+		{"0.0.0.0:1", true, []string{"hub.test"}, true},
+		{"127.0.0.1", false, nil, false},
+	} {
+		if err := checkListen(c.address, c.remote, c.hosts); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
+func TestClassify(t *testing.T) {
+	now := time.Now()
+	for age, want := range map[time.Duration]model.HubConnection{
+		-time.Hour: model.ConnectionUncertain, 0: model.ConnectionFresh, 10 * time.Minute: model.ConnectionFresh,
+		15 * time.Minute: model.ConnectionDelayed, 40 * time.Minute: model.ConnectionMissing,
+	} {
+		if got := Classify(now.Add(-age), 5*time.Minute, now); got != want {
+			t.Errorf("%s: %s", age, got)
+		}
+	}
+}

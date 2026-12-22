@@ -327,6 +327,8 @@ type ImportResult struct {
 	Duplicate bool `json:"duplicate"`
 	// Registered means this import added the device to the registry.
 	Registered bool `json:"registered"`
+	// Removed counts older observations that retention deleted for this one.
+	Removed int `json:"removed_old,omitempty"`
 }
 
 // Import registers an unknown device under alias, or under a name derived from
@@ -352,7 +354,8 @@ func (s ImportService) Import(ctx context.Context, o model.Observation, alias st
 		}
 	}
 	result.Alias = node.Alias
-	added, err := s.Observations.SaveObservation(ctx, o)
+	added, removed, err := s.Observations.SaveObservation(ctx, o)
+	result.Removed = removed
 	result.Duplicate = err == nil && !added
 	return result, err
 }

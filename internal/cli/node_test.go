@@ -277,7 +277,7 @@ type cancelAfterSave struct {
 	cancel context.CancelFunc
 }
 
-func (c cancelAfterSave) SaveObservation(ctx context.Context, o model.Observation) (bool, error) {
+func (c cancelAfterSave) SaveObservation(ctx context.Context, o model.Observation) (bool, int, error) {
 	defer c.cancel()
 	return c.ObservationStorage.SaveObservation(ctx, o)
 }
@@ -299,6 +299,30 @@ func TestInterruptedImportReportsWhatWasDone(t *testing.T) {
 		if !errors.Is(err, context.Canceled) || !strings.Contains(d.err.String(), "2 of 3 files") || !strings.Contains(d.out.String(), "pi") {
 			t.Fatal(err, d.out, d.err)
 		}
+	}
+}
+
+// fullStore behaves as if every save removed two old entries.
+type fullStore struct{ port.ObservationStorage }
+
+func (f fullStore) SaveObservation(ctx context.Context, o model.Observation) (bool, int, error) {
+	added, _, err := f.ObservationStorage.SaveObservation(ctx, o)
+	return added, 2, err
+}
+
+func TestRetentionIsReported(t *testing.T) {
+	d := newDevice(t, hostState("linux", "arm64", 1500, time.Now()))
+	d.run(t, "node", "add", "pi")
+	d.imports.Observations = fullStore{d.imports.Observations}
+	dir := t.TempDir()
+	for _, name := range []string{"a.json", "b.json"} {
+		d.run(t, "node", "export", "--out", filepath.Join(dir, name))
+	}
+	if out := d.run(t, "node", "import", dir); !strings.Contains(out, "Old observations removed: 4.") {
+		t.Fatal(out)
+	}
+	if out := d.run(t, "node", "observe"); !strings.Contains(out, "Old observations removed: 2.") {
+		t.Fatal(out)
 	}
 }
 

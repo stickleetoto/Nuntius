@@ -45,8 +45,9 @@ type NodeStorage interface {
 }
 
 type ObservationStorage interface {
-	// SaveObservation reports false when the same observation is already stored.
-	SaveObservation(context.Context, model.Observation) (added bool, err error)
+	// SaveObservation reports false when the same observation is already stored,
+	// and how many old entries retention removed to make room.
+	SaveObservation(context.Context, model.Observation) (added bool, removed int, err error)
 	// Observations returns the newest entries first. A limit of 0 means all.
 	// Damaged entries are skipped and reported with a DamagedError.
 	Observations(ctx context.Context, nodeID string, limit int) ([]model.Observation, error)

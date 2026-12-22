@@ -15,6 +15,7 @@ import (
 	"nuntius/internal/core/port"
 	"nuntius/internal/core/service"
 	"nuntius/internal/storage/atomicfile"
+	"nuntius/internal/storage/nodestore"
 )
 
 const nodeUsage = `usage:
@@ -142,13 +143,15 @@ func (a *App) nodeObserve(ctx context.Context, args []string, jsonMode bool) err
 	if err != nil {
 		return err
 	}
-	if _, err := a.imports.Import(ctx, o, ""); err != nil {
+	stored, err := a.imports.Import(ctx, o, "")
+	if err != nil {
 		return err
 	}
 	if jsonMode {
 		return a.printValue(o, true)
 	}
 	fmt.Fprintf(a.out, "Stored observation %s\n", o.ID)
+	a.printRetention(stored)
 	a.printMissing(o.Missing)
 	return nil
 }
@@ -304,6 +307,7 @@ func (a *App) nodeImport(ctx context.Context, args []string, jsonMode bool) erro
 				fmt.Fprintf(a.out, "  New device registered. Change its name with: nuntius node rename %q <name>\n", r.Alias)
 			}
 		}
+		a.printRetention(imported...)
 		for _, f := range failed {
 			fmt.Fprintf(a.err, "%s: %s\n", escapeControl(f.File, ""), escapeControl(f.Error, ""))
 		}
@@ -316,6 +320,16 @@ func (a *App) nodeImport(ctx context.Context, args []string, jsonMode bool) erro
 		return fmt.Errorf("%d of %d files were not imported", len(failed), len(files))
 	}
 	return nil
+}
+
+func (a *App) printRetention(results ...service.ImportResult) {
+	removed := 0
+	for _, r := range results {
+		removed += r.Removed
+	}
+	if removed > 0 {
+		fmt.Fprintf(a.out, "Old observations removed: %d. Each device keeps its newest %d.\n", removed, nodestore.MaxObservationsPerNode)
+	}
 }
 
 func (a *App) importFile(ctx context.Context, path, name string) (service.ImportResult, error) {

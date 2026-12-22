@@ -14,7 +14,7 @@ func BenchmarkSaveObservation(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		o := observation(node, 0)
 		o.ObservedAt = base.Add(time.Duration(i) * time.Second)
-		if _, err := s.SaveObservation(ctx, o); err != nil {
+		if _, _, err := s.SaveObservation(ctx, o); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -23,7 +23,7 @@ func BenchmarkSaveObservation(b *testing.B) {
 func BenchmarkIndexFullNode(b *testing.B) {
 	s, node := New(b.TempDir()), service.NewID("node")
 	for i := range MaxObservationsPerNode {
-		if _, err := s.SaveObservation(ctx, observation(node, int64(i))); err != nil {
+		if _, _, err := s.SaveObservation(ctx, observation(node, int64(i))); err != nil {
 			b.Fatal(err)
 		}
 	}

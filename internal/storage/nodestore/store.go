@@ -100,17 +100,17 @@ func (s *Store) UpdateNodes(ctx context.Context, edit func([]model.Node) ([]mode
 	return s.write("registry.json", registry{Version: schemaVersion, Nodes: nodes})
 }
 
-func (s *Store) SaveObservation(ctx context.Context, o model.Observation) (bool, error) {
+func (s *Store) SaveObservation(ctx context.Context, o model.Observation) (added bool, removed int, err error) {
 	if !service.ValidID(service.ObservationIDPrefix, o.ID) {
-		return false, errors.New("invalid observation ID")
+		return false, 0, errors.New("invalid observation ID")
 	}
 	dir, err := s.observations(o.NodeID)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	release, err := s.lock(ctx)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	defer release()
 	return dir.add(ctx, recordKey{at: o.ObservedAt, id: o.ID}, o)
@@ -149,7 +149,7 @@ func (s *Store) SaveComparison(ctx context.Context, c model.NodeComparison) erro
 		return err
 	}
 	defer release()
-	_, err = s.comparisons().add(ctx, recordKey{at: c.CreatedAt, id: c.ID}, c)
+	_, _, err = s.comparisons().add(ctx, recordKey{at: c.CreatedAt, id: c.ID}, c)
 	return err
 }
 

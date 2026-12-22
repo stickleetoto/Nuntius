@@ -35,7 +35,7 @@ func TestNodeTools(t *testing.T) {
 		}
 		added = append(added, node)
 		o := service.BuildObservation(node.ID, model.NetworkState{CapturedAt: time.Unix(1000, 0), Hostname: "private-host", OS: "linux", Arch: "arm64"}, service.LinkFacts{}, model.DetailExtended)
-		if _, err := store.SaveObservation(ctx, o); err != nil {
+		if _, _, err := store.SaveObservation(ctx, o); err != nil {
 			t.Fatal(err)
 		}
 	}

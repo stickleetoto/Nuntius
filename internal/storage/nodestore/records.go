@@ -59,19 +59,20 @@ func (r records) keys() ([]recordKey, error) {
 	return out, nil
 }
 
-// add stores value once. The caller holds the store lock.
-func (r records) add(ctx context.Context, key recordKey, value any) (bool, error) {
+// add stores value once and reports how many old entries it removed. The caller
+// holds the store lock.
+func (r records) add(ctx context.Context, key recordKey, value any) (added bool, removed int, err error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return false, 0, err
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	data = append(data, '\n')
 	keys, err := r.keys()
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	for _, existing := range keys {
 		if existing.id != key.id {
@@ -79,28 +80,29 @@ func (r records) add(ctx context.Context, key recordKey, value any) (bool, error
 		}
 		stored, err := atomicfile.Read(filepath.Join(r.dir, existing.name()))
 		if err != nil {
-			return false, err
+			return false, 0, err
 		}
 		if bytes.Equal(stored, data) {
-			return false, nil
+			return false, 0, nil
 		}
-		return false, fmt.Errorf("%s: %w", key.id, port.ErrConflict)
+		return false, 0, fmt.Errorf("%s: %w", key.id, port.ErrConflict)
 	}
 	if len(keys) >= r.max && !key.at.After(keys[r.max-1].at) {
-		return false, fmt.Errorf("%s is older than the %d retained entries", key.id, r.max)
+		return false, 0, fmt.Errorf("%s is older than the %d retained entries", key.id, r.max)
 	}
 	if err := os.MkdirAll(r.dir, 0o700); err != nil {
-		return false, err
+		return false, 0, err
 	}
 	if err := atomicfile.Write(filepath.Join(r.dir, key.name()), data, 0o600); err != nil {
-		return false, err
+		return false, 0, err
 	}
 	for i := r.max - 1; i < len(keys); i++ {
 		if err := atomicfile.Remove(filepath.Join(r.dir, keys[i].name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return true, err
+			return true, removed, err
 		}
+		removed++
 	}
-	return true, nil
+	return true, removed, nil
 }
 
 // load decodes up to limit entries, newest first. A limit of 0 means all.

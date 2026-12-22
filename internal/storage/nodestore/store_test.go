@@ -114,16 +114,16 @@ func TestObservationsAreStoredOnce(t *testing.T) {
 	node := service.NewID("node")
 	old, recent := observation(node, 100), observation(node, 200)
 	for _, o := range []model.Observation{recent, old} {
-		if added, err := s.SaveObservation(ctx, o); err != nil || !added {
+		if added, _, err := s.SaveObservation(ctx, o); err != nil || !added {
 			t.Fatal(added, err)
 		}
 	}
-	if added, err := s.SaveObservation(ctx, old); err != nil || added {
+	if added, _, err := s.SaveObservation(ctx, old); err != nil || added {
 		t.Fatal("duplicate stored", added, err)
 	}
 	altered := old
 	altered.DNS.ServerCount = 9
-	if _, err := s.SaveObservation(ctx, altered); !errors.Is(err, port.ErrConflict) {
+	if _, _, err := s.SaveObservation(ctx, altered); !errors.Is(err, port.ErrConflict) {
 		t.Fatal(err)
 	}
 	got, err := s.Observations(ctx, node, 0)
@@ -145,7 +145,7 @@ func TestDamagedRecordIsSkippedAndKept(t *testing.T) {
 	s, node := New(t.TempDir()), service.NewID("node")
 	good, bad := observation(node, 100), observation(node, 200)
 	for _, o := range []model.Observation{good, bad} {
-		if _, err := s.SaveObservation(ctx, o); err != nil {
+		if _, _, err := s.SaveObservation(ctx, o); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -170,14 +170,19 @@ func TestDamagedRecordIsSkippedAndKept(t *testing.T) {
 
 func TestRetentionKeepsNewest(t *testing.T) {
 	r := records{dir: filepath.Join(t.TempDir(), "r"), max: 3}
+	total := 0
 	add := func(at int64) error {
-		_, err := r.add(ctx, recordKey{at: time.Unix(at, 0), id: service.NewID("obs")}, at)
+		_, removed, err := r.add(ctx, recordKey{at: time.Unix(at, 0), id: service.NewID("obs")}, at)
+		total += removed
 		return err
 	}
 	for _, at := range []int64{30, 10, 20, 40} {
 		if err := add(at); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if total != 1 {
+		t.Fatalf("reported %d removed entries", total)
 	}
 	if err := os.WriteFile(filepath.Join(r.dir, "notes.json"), []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)

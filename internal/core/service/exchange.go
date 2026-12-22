@@ -1,0 +1,282 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
+)
+
+const (
+	MaxObservationBytes = 256 << 10
+	maxObservedLinks    = 256
+	maxObservedText     = 256
+)
+
+// EncodeObservation returns the exchange file contents.
+func EncodeObservation(o model.Observation) ([]byte, error) {
+	data, err := json.MarshalIndent(o, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
+// FieldError points at one problem using a JSON pointer such as /links/0/mtu.
+type FieldError struct{ Pointer, Problem string }
+
+// ExchangeError lists every problem found in an exchange file.
+type ExchangeError struct{ Fields []FieldError }
+
+func (e *ExchangeError) Error() string {
+	parts := make([]string, len(e.Fields))
+	for i, f := range e.Fields {
+		parts[i] = f.Pointer + ": " + f.Problem
+	}
+	return "invalid observation: " + strings.Join(parts, "; ")
+}
+
+func (e *ExchangeError) add(pointer, problem string) {
+	e.Fields = append(e.Fields, FieldError{pointer, problem})
+}
+
+// ReadObservation stops reading as soon as the size limit is exceeded.
+func ReadObservation(r io.Reader) (model.Observation, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxObservationBytes+1))
+	if err != nil {
+		return model.Observation{}, err
+	}
+	return DecodeObservation(data)
+}
+
+// DecodeObservation validates untrusted input. Unknown fields are dropped so a
+// newer device can still report to an older reader.
+func DecodeObservation(data []byte) (model.Observation, error) {
+	if len(data) > MaxObservationBytes {
+		return model.Observation{}, fmt.Errorf("observation is larger than %d KiB", MaxObservationBytes>>10)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		var syntax *json.SyntaxError
+		if errors.As(err, &syntax) {
+			line, column := position(data, syntax.Offset)
+			return model.Observation{}, fmt.Errorf("not valid JSON at line %d, column %d: %w", line, column, err)
+		}
+		return model.Observation{}, errors.New("not a JSON object")
+	}
+	if raw["format"] != model.ObservationFormat {
+		return model.Observation{}, &ExchangeError{Fields: []FieldError{{"/format", fmt.Sprintf("must be %q", model.ObservationFormat)}}}
+	}
+	if v, ok := raw["schema_version"].(float64); !ok || v != model.ObservationVersion {
+		return model.Observation{}, &ExchangeError{Fields: []FieldError{{"/schema_version", fmt.Sprintf("this Nuntius reads version %d only", model.ObservationVersion)}}}
+	}
+	problems := &ExchangeError{}
+	requireFields(raw, "", observationFields, problems)
+	if len(problems.Fields) > 0 {
+		return model.Observation{}, problems
+	}
+	var o model.Observation
+	if err := json.Unmarshal(data, &o); err != nil {
+		var wrong *json.UnmarshalTypeError
+		if errors.As(err, &wrong) {
+			problems.add("/"+strings.ReplaceAll(wrong.Field, ".", "/"), "wrong type "+wrong.Value)
+			return model.Observation{}, problems
+		}
+		return model.Observation{}, fmt.Errorf("invalid observation: %w", err)
+	}
+	validateObservation(&o, problems)
+	if len(problems.Fields) > 0 {
+		return model.Observation{}, problems
+	}
+	o.ObservedAt = o.ObservedAt.UTC()
+	return o, nil
+}
+
+// A required field is a nested set of fields, a list with required item
+// fields, or a leaf.
+type fieldSet map[string]any
+type listOf fieldSet
+
+var observationFields = fieldSet{
+	"observation_id": nil, "node_id": nil, "observed_at": nil, "tool_version": nil, "detail": nil,
+	"source":  fieldSet{"os": nil, "arch": nil},
+	"links":   listOf{"ref": nil, "kind": nil, "up": nil, "mtu": nil},
+	"routes":  fieldSet{"ipv4": fieldSet{"default": nil}, "ipv6": fieldSet{"default": nil}},
+	"dns":     fieldSet{"status": nil, "server_count": nil},
+	"missing": listOf{"field": nil, "reason": nil},
+}
+
+func requireFields(value any, pointer string, fields fieldSet, problems *ExchangeError) {
+	object, ok := value.(map[string]any)
+	if !ok {
+		problems.add(pointer, "must be an object")
+		return
+	}
+	for _, name := range sortedKeys(fields) {
+		at := pointer + "/" + name
+		child, ok := object[name]
+		if !ok || child == nil {
+			problems.add(at, "required field is missing")
+			continue
+		}
+		switch want := fields[name].(type) {
+		case fieldSet:
+			requireFields(child, at, want, problems)
+		case listOf:
+			items, ok := child.([]any)
+			if !ok {
+				problems.add(at, "must be an array")
+				continue
+			}
+			if len(items) > maxObservedLinks {
+				problems.add(at, fmt.Sprintf("has more than %d entries", maxObservedLinks))
+				continue
+			}
+			for i, item := range items {
+				requireFields(item, fmt.Sprintf("%s/%d", at, i), fieldSet(want), problems)
+			}
+		}
+	}
+}
+
+var (
+	refPattern   = regexp.MustCompile(`^(ethernet|wifi|tunnel|loopback|virtual|other)-[1-9][0-9]{0,3}$`)
+	fieldPattern = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,63}$`)
+	tokenPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+)
+
+func validateObservation(o *model.Observation, problems *ExchangeError) {
+	check := func(ok bool, pointer, problem string) {
+		if !ok {
+			problems.add(pointer, problem)
+		}
+	}
+	check(ValidID(ObservationIDPrefix, o.ID), "/observation_id", "is not a valid ID")
+	check(ValidID(NodeIDPrefix, o.NodeID), "/node_id", "is not a valid ID")
+	check(o.ObservedAt.Year() >= 1970 && o.ObservedAt.Year() <= 9999, "/observed_at", "is out of range")
+	check(tokenPattern.MatchString(o.ToolVersion), "/tool_version", "is not a version")
+	check(tokenPattern.MatchString(o.Source.OS), "/source/os", "is not a platform name")
+	check(tokenPattern.MatchString(o.Source.Arch), "/source/arch", "is not an architecture name")
+	check(o.Detail == model.DetailBasic || o.Detail == model.DetailExtended, "/detail", "must be basic or extended")
+	check(o.Detail == model.DetailExtended || o.Extended == nil, "/extended", "is only allowed with extended detail")
+
+	refs := map[string]bool{}
+	for i, link := range o.Links {
+		at := fmt.Sprintf("/links/%d", i)
+		check(refPattern.MatchString(link.Ref) && strings.HasPrefix(link.Ref, string(link.Kind)+"-"), at+"/ref", "does not match its kind")
+		check(!refs[link.Ref], at+"/ref", "is repeated")
+		check(link.MTU >= 0 && link.MTU <= 1<<32-1, at+"/mtu", "is out of range")
+		refs[link.Ref] = true
+	}
+	for i, route := range []model.DefaultRoute{o.Routes.IPv4, o.Routes.IPv6} {
+		at := []string{"/routes/ipv4", "/routes/ipv6"}[i]
+		check(route.Default == model.Present || route.Default == model.Absent || route.Default == model.PresenceUnknown, at+"/default", "must be present, absent or unknown")
+		check(route.LinkRef == "" || route.Default == model.Present && refs[route.LinkRef], at+"/link", "does not name a listed link")
+	}
+	switch o.DNS.Status {
+	case model.DNSConfigured:
+		check(o.DNS.ServerCount > 0 && o.DNS.ServerCount <= 1000, "/dns/server_count", "is out of range")
+	case model.DNSNone, model.DNSUnknown:
+		check(o.DNS.ServerCount == 0, "/dns/server_count", "must be 0 without configured servers")
+	default:
+		check(false, "/dns/status", "must be configured, none or unknown")
+	}
+	for i, missing := range o.Missing {
+		at := fmt.Sprintf("/missing/%d", i)
+		check(fieldPattern.MatchString(missing.Field), at+"/field", "is not a field name")
+		check(fieldPattern.MatchString(string(missing.Reason)), at+"/reason", "is not a reason code")
+	}
+	if o.Extended != nil {
+		validateExtended(o.Extended, check)
+	}
+}
+
+func validateExtended(e *model.ExtendedDetail, check func(bool, string, string)) {
+	text := func(pointer string, values ...string) {
+		for _, value := range values {
+			check(plainText(value), pointer, "contains control characters or is too long")
+		}
+	}
+	text("/extended/hostname", e.Hostname)
+	text("/extended/default_gateways", e.Gateways...)
+	text("/extended/dns_servers", e.DNSServers...)
+	check(len(e.Links) <= maxObservedLinks, "/extended/links", "has too many entries")
+	for i, link := range e.Links {
+		at := fmt.Sprintf("/extended/links/%d", i)
+		check(refPattern.MatchString(link.Ref), at+"/ref", "is not a link reference")
+		text(at+"/name", link.Name)
+		text(at+"/addresses", link.Addresses...)
+	}
+}
+
+// plainText refuses escape sequences that could rewrite a reader's terminal.
+func plainText(value string) bool {
+	if !utf8.ValidString(value) || len(value) > maxObservedText {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return false
+		}
+	}
+	return true
+}
+
+func position(data []byte, offset int64) (line, column int) {
+	if offset > int64(len(data)) {
+		offset = int64(len(data))
+	}
+	before := data[:max(offset-1, 0)]
+	return bytes.Count(before, []byte("\n")) + 1, len(before) - bytes.LastIndexByte(before, '\n')
+}
+
+// ImportService stores observations that arrived as files.
+type ImportService struct {
+	Nodes        NodeService
+	Observations port.ObservationStorage
+}
+
+type ImportResult struct {
+	NodeID        string    `json:"node_id"`
+	Alias         string    `json:"alias"`
+	ObservationID string    `json:"observation_id"`
+	ObservedAt    time.Time `json:"observed_at"`
+	// Duplicate means the same observation was already stored.
+	Duplicate bool `json:"duplicate"`
+	// Registered means this import added the device to the registry.
+	Registered bool `json:"registered"`
+}
+
+// Import registers an unknown device under alias, or under a name derived from
+// its ID when alias is empty. An alias never renames a registered device.
+func (s ImportService) Import(ctx context.Context, o model.Observation, alias string) (ImportResult, error) {
+	result := ImportResult{NodeID: o.NodeID, ObservationID: o.ID, ObservedAt: o.ObservedAt}
+	node, err := s.Nodes.Resolve(ctx, o.NodeID)
+	switch {
+	case errors.Is(err, port.ErrNotFound):
+		if alias == "" {
+			alias = "device-" + ShortID(o.NodeID)
+		}
+		node, err = s.Nodes.Add(ctx, model.Node{ID: o.NodeID, Alias: alias, OS: o.Source.OS, Arch: o.Source.Arch})
+		if err != nil {
+			return result, err
+		}
+		result.Registered = true
+	case err != nil:
+		return result, err
+	}
+	result.Alias = node.Alias
+	added, err := s.Observations.SaveObservation(ctx, o)
+	result.Duplicate = err == nil && !added
+	return result, err
+}

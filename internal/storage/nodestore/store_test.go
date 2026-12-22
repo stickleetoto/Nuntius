@@ -114,16 +114,16 @@ func TestObservationsAreStoredOnce(t *testing.T) {
 	node := service.NewID("node")
 	old, recent := observation(node, 100), observation(node, 200)
 	for _, o := range []model.Observation{recent, old} {
-		if added, err := s.SaveObservation(ctx, o); err != nil || !added {
+		if added, _, err := s.SaveObservation(ctx, o); err != nil || !added {
 			t.Fatal(added, err)
 		}
 	}
-	if added, err := s.SaveObservation(ctx, old); err != nil || added {
+	if added, _, err := s.SaveObservation(ctx, old); err != nil || added {
 		t.Fatal("duplicate stored", added, err)
 	}
 	altered := old
 	altered.DNS.ServerCount = 9
-	if _, err := s.SaveObservation(ctx, altered); !errors.Is(err, port.ErrConflict) {
+	if _, _, err := s.SaveObservation(ctx, altered); !errors.Is(err, port.ErrConflict) {
 		t.Fatal(err)
 	}
 	got, err := s.Observations(ctx, node, 0)
@@ -141,16 +141,48 @@ func TestObservationsAreStoredOnce(t *testing.T) {
 	}
 }
 
+func TestDamagedRecordIsSkippedAndKept(t *testing.T) {
+	s, node := New(t.TempDir()), service.NewID("node")
+	good, bad := observation(node, 100), observation(node, 200)
+	for _, o := range []model.Observation{good, bad} {
+		if _, _, err := s.SaveObservation(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(s.dir, "observations", node, recordKey{at: bad.ObservedAt, id: bad.ID}.name())
+	if err := os.WriteFile(path, []byte(`{"observation_id":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{0, 1} {
+		got, err := s.Observations(ctx, node, limit)
+		damaged, ok := err.(*port.DamagedError)
+		if !ok || len(damaged.Entries) != 1 || damaged.Entries[0] != (port.DamagedEntry{ID: bad.ID, Path: path}) {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].ID != good.ID {
+			t.Fatal(got)
+		}
+	}
+	if data, err := os.ReadFile(path); err != nil || len(data) != 18 {
+		t.Fatalf("damaged file changed: %q %v", data, err)
+	}
+}
+
 func TestRetentionKeepsNewest(t *testing.T) {
 	r := records{dir: filepath.Join(t.TempDir(), "r"), max: 3}
+	total := 0
 	add := func(at int64) error {
-		_, err := r.add(ctx, recordKey{at: time.Unix(at, 0), id: service.NewID("obs")}, at)
+		_, removed, err := r.add(ctx, recordKey{at: time.Unix(at, 0), id: service.NewID("obs")}, at)
+		total += removed
 		return err
 	}
 	for _, at := range []int64{30, 10, 20, 40} {
 		if err := add(at); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if total != 1 {
+		t.Fatalf("reported %d removed entries", total)
 	}
 	if err := os.WriteFile(filepath.Join(r.dir, "notes.json"), []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
@@ -163,5 +195,53 @@ func TestRetentionKeepsNewest(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.dir, "notes.json")); err != nil {
 		t.Fatal("retention removed an unrelated file")
+	}
+}
+
+func TestParallelImportsRegisterOnce(t *testing.T) {
+	root, node := t.TempDir(), service.NewID("node")
+	registered := make([]bool, 12)
+	var wg sync.WaitGroup
+	for i := range registered {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s := New(root)
+			imports := service.ImportService{Nodes: service.NodeService{Storage: s}, Observations: s}
+			result, err := imports.Import(ctx, observation(node, int64(i)), "")
+			if err != nil {
+				t.Error(err)
+			}
+			registered[i] = result.Registered
+		}()
+	}
+	wg.Wait()
+	count := 0
+	for _, r := range registered {
+		if r {
+			count++
+		}
+	}
+	if index, err := New(root).ObservationIndex(ctx, node); err != nil || len(index) != 12 || count != 1 {
+		t.Fatal(len(index), count, err)
+	}
+}
+
+func TestImportFillsUnknownPlatform(t *testing.T) {
+	s, node := New(t.TempDir()), service.NewID("node")
+	nodes := service.NodeService{Storage: s}
+	if _, err := nodes.Add(ctx, model.Node{ID: node, Alias: "pi", Group: "lab"}); err != nil {
+		t.Fatal(err)
+	}
+	imports := service.ImportService{Nodes: nodes, Observations: s}
+	for i, source := range []model.ObservationSource{{OS: "linux", Arch: "arm64"}, {OS: "windows", Arch: "amd64"}} {
+		o := observation(node, int64(i))
+		o.Source = source
+		if _, err := imports.Import(ctx, o, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := nodes.Resolve(ctx, "pi"); err != nil || got.OS != "linux" || got.Arch != "arm64" || got.Group != "lab" {
+			t.Fatal(got, err)
+		}
 	}
 }

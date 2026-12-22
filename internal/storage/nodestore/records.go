@@ -59,65 +59,98 @@ func (r records) keys() ([]recordKey, error) {
 	return out, nil
 }
 
-// add stores value once. The caller holds the store lock.
-func (r records) add(ctx context.Context, key recordKey, value any) (bool, error) {
+// add stores value once and reports how many old entries it removed. The caller
+// holds the store lock.
+func (r records) add(ctx context.Context, key recordKey, value any) (added bool, removed int, err error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return false, 0, err
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	data = append(data, '\n')
 	keys, err := r.keys()
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	for _, existing := range keys {
 		if existing.id != key.id {
 			continue
 		}
-		stored, err := os.ReadFile(filepath.Join(r.dir, existing.name()))
+		stored, err := atomicfile.Read(filepath.Join(r.dir, existing.name()))
 		if err != nil {
-			return false, err
+			return false, 0, err
 		}
 		if bytes.Equal(stored, data) {
-			return false, nil
+			return false, 0, nil
 		}
-		return false, fmt.Errorf("%s: %w", key.id, port.ErrConflict)
+		return false, 0, fmt.Errorf("%s: %w", key.id, port.ErrConflict)
 	}
 	if len(keys) >= r.max && !key.at.After(keys[r.max-1].at) {
-		return false, fmt.Errorf("%s is older than the %d retained entries", key.id, r.max)
+		return false, 0, fmt.Errorf("%s is older than the %d retained entries", key.id, r.max)
 	}
 	if err := os.MkdirAll(r.dir, 0o700); err != nil {
-		return false, err
+		return false, 0, err
 	}
 	if err := atomicfile.Write(filepath.Join(r.dir, key.name()), data, 0o600); err != nil {
-		return false, err
+		return false, 0, err
 	}
 	for i := r.max - 1; i < len(keys); i++ {
-		if err := os.Remove(filepath.Join(r.dir, keys[i].name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return true, err
+		if err := atomicfile.Remove(filepath.Join(r.dir, keys[i].name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return true, removed, err
 		}
+		removed++
 	}
-	return true, nil
+	return true, removed, nil
+}
+
+// remove deletes one entry, or everything it ever stored when id is empty.
+// Unrelated files stay. The caller holds the store lock.
+func (r records) remove(id string) (removed int, err error) {
+	keys, err := r.keys()
+	if err != nil {
+		return 0, err
+	}
+	for _, key := range keys {
+		if id != "" && key.id != id {
+			continue
+		}
+		if err := atomicfile.Remove(filepath.Join(r.dir, key.name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return removed, err
+		}
+		removed++
+	}
+	if id == "" {
+		if err := atomicfile.RemoveLeftovers(r.dir); err != nil {
+			return removed, err
+		}
+		os.Remove(r.dir) // fails when unrelated files are left
+	}
+	return removed, nil
 }
 
 // load decodes up to limit entries, newest first. A limit of 0 means all.
+// Damaged entries are skipped, kept on disk and returned as a DamagedError.
 func load[T any](ctx context.Context, r records, limit int) ([]T, error) {
 	keys, err := r.keys()
 	if err != nil {
 		return nil, err
 	}
-	if limit > 0 && len(keys) > limit {
-		keys = keys[:limit]
+	if limit == 0 {
+		limit = len(keys)
 	}
-	out := make([]T, 0, len(keys))
+	out := make([]T, 0, min(limit, len(keys)))
+	damaged := &port.DamagedError{}
 	for _, key := range keys {
+		if len(out) == limit {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		data, err := os.ReadFile(filepath.Join(r.dir, key.name()))
+		path := filepath.Join(r.dir, key.name())
+		data, err := atomicfile.Read(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue // removed by retention in another process
 		}
@@ -125,10 +158,14 @@ func load[T any](ctx context.Context, r records, limit int) ([]T, error) {
 			return nil, err
 		}
 		var value T
-		if err := json.Unmarshal(data, &value); err != nil {
-			return nil, fmt.Errorf("decode %s: %w", key.name(), err)
+		if json.Unmarshal(data, &value) != nil {
+			damaged.Entries = append(damaged.Entries, port.DamagedEntry{ID: key.id, Path: path})
+			continue
 		}
 		out = append(out, value)
+	}
+	if len(damaged.Entries) > 0 {
+		return out, damaged
 	}
 	return out, nil
 }

@@ -20,6 +20,16 @@ type Node struct {
 	RegisteredAt time.Time `json:"registered_at"`
 }
 
+// ForgetResult says what node forget will delete or has deleted.
+type ForgetResult struct {
+	NodeID       string `json:"node_id"`
+	Alias        string `json:"alias"`
+	Observations int    `json:"observations"`
+	// Registration is false for this device, whose ID and name always stay, and
+	// when only one observation is deleted.
+	Registration bool `json:"registration"`
+}
+
 // NodeSummary adds what is known locally about a registered device.
 type NodeSummary struct {
 	Node

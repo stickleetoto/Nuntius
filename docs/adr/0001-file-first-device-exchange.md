@@ -18,5 +18,5 @@ Comparing devices needs a stable way to tell them apart and a common data format
 
 - Two devices with the same host name stay separate.
 - Copying the Nuntius directory to another machine, for example by cloning an SD card, copies the ID. Remove `node/identity.json` on the clone before registering it.
-- A damaged identity or registry file stops node commands with an error. It is never replaced automatically, because that would silently create a different device.
+- A damaged identity or registry file stops node commands with an error. It is never replaced automatically, because that would silently create a different device. A damaged observation or comparison is skipped with a warning and stays on disk.
 - Each device keeps the newest 1,000 observations and 100 comparisons. A directory listing of 1,000 entries takes 2–3 ms on the reference PC, so no database is needed yet. Long-term storage is a v1.1 topic.

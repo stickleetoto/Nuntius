@@ -62,8 +62,8 @@ func New(out, errOut io.Writer) (*App, error) {
 		imports:      service.ImportService{Nodes: nodes, Observations: nodeStore},
 		comparisons:  service.ComparisonService{Nodes: nodes, Observations: nodeStore, Storage: nodeStore},
 
-		out:         out,
-		err:         errOut,
+		out:         terminalWriter{out},
+		err:         terminalWriter{errOut},
 		info:        service.InfoService{Collector: collector},
 		snap:        service.SnapshotService{Collector: collector, Storage: store},
 		diff:        service.DiffService{Storage: store},
@@ -864,7 +864,7 @@ Usage:
   nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
   nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
   nuntius history [--limit 10] [--json]
-  nuntius node add|rename|group|list|observe|export|import|compare|comparisons
+  nuntius node add|rename|group|list|observe|export|import|compare|comparisons|forget
   nuntius mcp
   nuntius version
 
@@ -898,7 +898,7 @@ MCP:
 func Main() int {
 	app, err := New(os.Stdout, os.Stderr)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(terminalWriter{os.Stderr}, "error:", err)
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -911,7 +911,7 @@ func Main() int {
 			fmt.Fprintln(os.Stderr, "error: command timed out")
 			return 1
 		}
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(terminalWriter{os.Stderr}, "error:", err)
 		return 1
 	}
 	return 0

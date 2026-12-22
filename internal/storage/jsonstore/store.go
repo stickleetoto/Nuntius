@@ -50,7 +50,7 @@ func (s *Store) Load(_ context.Context, name string) (model.Snapshot, error) {
 	if !safeName.MatchString(name) {
 		return model.Snapshot{}, errors.New("invalid snapshot name")
 	}
-	data, err := os.ReadFile(s.path(name))
+	data, err := atomicfile.Read(s.path(name))
 	if err != nil {
 		return model.Snapshot{}, err
 	}

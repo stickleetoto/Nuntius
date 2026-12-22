@@ -100,17 +100,17 @@ func (s *Store) UpdateNodes(ctx context.Context, edit func([]model.Node) ([]mode
 	return s.write("registry.json", registry{Version: schemaVersion, Nodes: nodes})
 }
 
-func (s *Store) SaveObservation(ctx context.Context, o model.Observation) (bool, error) {
+func (s *Store) SaveObservation(ctx context.Context, o model.Observation) (added bool, removed int, err error) {
 	if !service.ValidID(service.ObservationIDPrefix, o.ID) {
-		return false, errors.New("invalid observation ID")
+		return false, 0, errors.New("invalid observation ID")
 	}
 	dir, err := s.observations(o.NodeID)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	release, err := s.lock(ctx)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	defer release()
 	return dir.add(ctx, recordKey{at: o.ObservedAt, id: o.ID}, o)
@@ -140,6 +140,19 @@ func (s *Store) ObservationIndex(_ context.Context, nodeID string) ([]model.Obse
 	return out, nil
 }
 
+func (s *Store) DeleteObservations(ctx context.Context, nodeID, observationID string) (int, error) {
+	dir, err := s.observations(nodeID)
+	if err != nil {
+		return 0, err
+	}
+	release, err := s.lock(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return dir.remove(observationID)
+}
+
 func (s *Store) SaveComparison(ctx context.Context, c model.NodeComparison) error {
 	if !service.ValidID(service.ComparisonIDPrefix, c.ID) {
 		return errors.New("invalid comparison ID")
@@ -149,7 +162,7 @@ func (s *Store) SaveComparison(ctx context.Context, c model.NodeComparison) erro
 		return err
 	}
 	defer release()
-	_, err = s.comparisons().add(ctx, recordKey{at: c.CreatedAt, id: c.ID}, c)
+	_, _, err = s.comparisons().add(ctx, recordKey{at: c.CreatedAt, id: c.ID}, c)
 	return err
 }
 
@@ -177,7 +190,7 @@ func (s *Store) read(ctx context.Context, name string, into any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(s.dir, name))
+	data, err := atomicfile.Read(filepath.Join(s.dir, name))
 	if err != nil {
 		return err
 	}

@@ -18,6 +18,7 @@ const DefaultMaxSkew = 10 * time.Minute
 const (
 	WarningSkew    = "observation_skew"
 	WarningMissing = "missing_data"
+	WarningDamaged = "damaged_data"
 )
 
 // ComparisonService compares stored observations of two devices without any
@@ -29,7 +30,9 @@ type ComparisonService struct {
 }
 
 // Compare picks the most recent pair within maxSkew. Without such a pair it
-// uses the two observations closest in time and adds a warning.
+// uses the two observations closest in time and adds a warning. Damaged
+// observations are skipped: the result has a warning and comes with a
+// port.DamagedError.
 func (s ComparisonService) Compare(ctx context.Context, refA, refB string, maxSkew time.Duration) (model.NodeComparison, error) {
 	if maxSkew <= 0 {
 		return model.NodeComparison{}, errors.New("allowed time difference must be positive")
@@ -45,30 +48,46 @@ func (s ComparisonService) Compare(ctx context.Context, refA, refB string, maxSk
 	if a.ID == b.ID {
 		return model.NodeComparison{}, errors.New("choose two different devices")
 	}
-	seriesA, err := s.series(ctx, a)
+	damaged := &port.DamagedError{}
+	seriesA, err := s.series(ctx, a, damaged)
 	if err != nil {
 		return model.NodeComparison{}, err
 	}
-	seriesB, err := s.series(ctx, b)
+	seriesB, err := s.series(ctx, b, damaged)
 	if err != nil {
 		return model.NodeComparison{}, err
 	}
 	i, j := pickPair(seriesA, seriesB, maxSkew)
-	return CompareObservations(a, b, seriesA[i], seriesB[j], maxSkew), nil
+	c := CompareObservations(a, b, seriesA[i], seriesB[j], maxSkew)
+	if n := len(damaged.Entries); n > 0 {
+		c.Warnings = append(c.Warnings, model.ComparisonWarning{Code: WarningDamaged, Message: fmt.Sprintf(
+			"Damaged observations skipped: %d. A closer or newer pair may exist.", n)})
+		return c, damaged
+	}
+	return c, nil
 }
 
-func (s ComparisonService) series(ctx context.Context, node model.Node) ([]model.Observation, error) {
+// series collects damaged entries in damaged unless nothing else is left.
+func (s ComparisonService) series(ctx context.Context, node model.Node, damaged *port.DamagedError) ([]model.Observation, error) {
 	series, err := s.Observations.Observations(ctx, node.ID, 0)
-	if err == nil && len(series) == 0 {
-		err = fmt.Errorf("no observations stored for %q", node.Alias)
+	if skipped, ok := err.(*port.DamagedError); ok && len(series) > 0 {
+		damaged.Entries, err = append(damaged.Entries, skipped.Entries...), nil
 	}
-	return series, err
+	if err != nil {
+		return nil, fmt.Errorf("read observations of %q: %w", node.Alias, err)
+	}
+	if len(series) == 0 {
+		return nil, fmt.Errorf("no observations stored for %q", node.Alias)
+	}
+	return series, nil
 }
 
 func (s ComparisonService) Save(ctx context.Context, c model.NodeComparison) error {
 	return s.Storage.SaveComparison(ctx, c)
 }
 
+// Recent returns the readable comparisons together with a port.DamagedError when
+// others were skipped.
 func (s ComparisonService) Recent(ctx context.Context, limit int) ([]model.NodeComparison, error) {
 	if limit < 1 || limit > MaxHistoryLimit {
 		return nil, fmt.Errorf("limit must be between 1 and %d", MaxHistoryLimit)

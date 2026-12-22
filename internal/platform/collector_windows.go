@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"nuntius/internal/core/model"
@@ -31,28 +32,63 @@ func (c nativeCollector) Collect(ctx context.Context) (model.NetworkState, error
 		return model.NetworkState{}, err
 	}
 	state := model.NetworkState{CapturedAt: time.Now().UTC(), Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Interfaces: ifs}
-	if routes, err := windowsRoutesPowerShell(ctx); err == nil && len(routes) > 0 {
-		state.Routes = normalizeRoutes(routes)
-	} else if routes, err := windowsRoutesLegacy(ctx); err == nil {
-		state.Warnings = append(state.Warnings, "routes: ::/0: IPv4-only legacy route fallback")
-		state.Routes = normalizeRoutes(routes)
-	} else {
-		state.Warnings = append(state.Warnings, "routes: "+err.Error())
+	// Each query starts a separate process, so waiting for them one by one
+	// would add up their startup times.
+	var routes, dns, sockets func(*model.NetworkState)
+	var wg sync.WaitGroup
+	start := func(out *func(*model.NetworkState), query func(context.Context) func(*model.NetworkState)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			*out = query(ctx)
+		}()
 	}
-	if dns, err := windowsDNS(ctx); err == nil {
-		state.DNS = dns
-	} else {
-		state.Warnings = append(state.Warnings, "dns: "+err.Error())
+	start(&routes, queryWindowsRoutes)
+	start(&dns, queryWindowsDNS)
+	if c.sockets {
+		start(&sockets, queryWindowsSockets)
 	}
-	if !c.sockets {
-		return state, nil
-	}
-	if listeners, conns, err := windowsSockets(ctx); err == nil {
-		state.Listeners, state.Connections = listeners, conns
-	} else {
-		state.Warnings = append(state.Warnings, "connections: "+err.Error())
+	wg.Wait()
+	for _, apply := range []func(*model.NetworkState){routes, dns, sockets} {
+		if apply != nil {
+			apply(&state)
+		}
 	}
 	return state, nil
+}
+
+func warn(text string) func(*model.NetworkState) {
+	return func(state *model.NetworkState) { state.Warnings = append(state.Warnings, text) }
+}
+
+func queryWindowsRoutes(ctx context.Context) func(*model.NetworkState) {
+	if routes, err := windowsRoutesPowerShell(ctx); err == nil && len(routes) > 0 {
+		return func(state *model.NetworkState) { state.Routes = normalizeRoutes(routes) }
+	}
+	routes, err := windowsRoutesLegacy(ctx)
+	if err != nil {
+		return warn("routes: " + err.Error())
+	}
+	return func(state *model.NetworkState) {
+		state.Warnings = append(state.Warnings, "routes: ::/0: IPv4-only legacy route fallback")
+		state.Routes = normalizeRoutes(routes)
+	}
+}
+
+func queryWindowsDNS(ctx context.Context) func(*model.NetworkState) {
+	dns, err := windowsDNS(ctx)
+	if err != nil {
+		return warn("dns: " + err.Error())
+	}
+	return func(state *model.NetworkState) { state.DNS = dns }
+}
+
+func queryWindowsSockets(ctx context.Context) func(*model.NetworkState) {
+	listeners, conns, err := windowsSockets(ctx)
+	if err != nil {
+		return warn("connections: " + err.Error())
+	}
+	return func(state *model.NetworkState) { state.Listeners, state.Connections = listeners, conns }
 }
 
 func windowsRoutesPowerShell(ctx context.Context) ([]model.Route, error) {

@@ -39,6 +39,7 @@ const (
 	CloseRecovered CloseReason = "recovered"
 	// The other reasons say nothing about the network.
 	CloseRuleRemoved   CloseReason = "rule_removed"
+	CloseRuleChanged   CloseReason = "rule_changed"
 	CloseDeviceRemoved CloseReason = "device_removed"
 )
 

@@ -13,6 +13,8 @@ import (
 type Device struct {
 	ID    string
 	Alias string
+	// ClockOffset is how far the device clock is ahead of the hub.
+	ClockOffset time.Duration
 }
 
 // key identifies one problem: the same rule, device and target can have only

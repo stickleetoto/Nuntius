@@ -90,14 +90,13 @@ func TestUpdateWithRealAgentAndHub(t *testing.T) {
 	run(hubHome, "", "hub", "init")
 	run(hubHome, "", "hub", "configure", "--listen", reports, "--enroll-listen", enroll)
 
-	var services [2]*processes
-	for i, home := range []string{agentHome, hubHome} {
-		service := &processes{executable: u.Executable, home: home, role: osservice.Roles[i]}
+	hub := &processes{executable: u.Executable, home: hubHome, role: osservice.Hub}
+	agent := &processes{executable: u.Executable, home: agentHome, role: osservice.Agent}
+	// The hub starts first, so the agent does not wait for its next attempt.
+	for _, service := range []*processes{hub, agent} {
 		t.Cleanup(func() { service.Stop(ctx, service.role) })
 		u.Managers = append(u.Managers, service)
-		services[i] = service
 	}
-	agent, hub := services[0], services[1]
 	received := func() (count int) {
 		reports, _ := filepath.Glob(filepath.Join(hubHome, "hub", "reports", "*", "*.json"))
 		return len(reports)
@@ -123,7 +122,7 @@ func TestUpdateWithRealAgentAndHub(t *testing.T) {
 	})
 	code := run(hubHome, "", "hub", "code", "living-room")
 	run(agentHome, code, "agent", "enroll", enroll, "--report-address", reports)
-	run(agentHome, "", "agent", "configure", "--interval", "1m")
+	run(agentHome, "", "agent", "configure", "--interval", "1h")
 	if err := agent.Start(ctx, agent.role); err != nil {
 		t.Fatal(err)
 	}

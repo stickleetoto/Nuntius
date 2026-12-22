@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/storage/atomicfile"
 )
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -42,12 +43,7 @@ func (s *Store) Save(_ context.Context, snapshot model.Snapshot) error {
 	if err != nil {
 		return err
 	}
-	path := s.path(snapshot.Name)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(s.path(snapshot.Name), data, 0o600)
 }
 
 func (s *Store) Load(_ context.Context, name string) (model.Snapshot, error) {

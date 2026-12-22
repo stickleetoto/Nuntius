@@ -255,7 +255,7 @@ func TestCheckReportsWithoutChanging(t *testing.T) {
 
 func TestPackageOwner(t *testing.T) {
 	for path, managed := range map[string]bool{
-		"/opt/homebrew/Cellar/nuntius/0.9.0/bin/nuntius":                       true,
+		"/opt/homebrew/Cellar/nuntius/0.9.0/bin/nuntius":                      true,
 		`C:\Users\user\AppData\Local\Microsoft\WinGet\Packages\x\nuntius.exe`: true,
 		"/usr/bin/nuntius":       true,
 		"/usr/local/bin/nuntius": false,

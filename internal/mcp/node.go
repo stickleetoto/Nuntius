@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"nuntius/internal/core/port"
 	"nuntius/internal/core/service"
 )
 
@@ -30,10 +31,7 @@ func (s *Server) callNodeTool(ctx context.Context, name string, args map[string]
 			return nil, argumentError{err}
 		}
 		node, latest, err := s.deps.Nodes.Latest(ctx, ref)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"node": node, "observation": latest}, nil
+		return withSkipped(map[string]any{"node": node, "observation": latest}, err)
 	case "nuntius_node_comparisons":
 		if err := onlyArguments(args, "limit"); err != nil {
 			return nil, err
@@ -46,9 +44,18 @@ func (s *Server) callNodeTool(ctx context.Context, name string, args map[string]
 			return nil, argumentError{err}
 		}
 		saved, err := s.deps.Comparisons.Recent(ctx, limit)
-		return map[string]any{"comparisons": saved}, err
+		return withSkipped(map[string]any{"comparisons": saved}, err)
 	}
 	return nil, argumentError{errors.New("unknown node tool")}
+}
+
+// withSkipped names damaged entries by ID. Their paths stay local.
+func withSkipped(result map[string]any, err error) (any, error) {
+	if damaged, ok := err.(*port.DamagedError); ok {
+		result["skipped_damaged"] = damaged.IDs()
+		return result, nil
+	}
+	return result, err
 }
 
 func onlyArguments(args map[string]any, allowed ...string) error {

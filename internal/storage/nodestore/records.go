@@ -104,20 +104,26 @@ func (r records) add(ctx context.Context, key recordKey, value any) (bool, error
 }
 
 // load decodes up to limit entries, newest first. A limit of 0 means all.
+// Damaged entries are skipped, kept on disk and returned as a DamagedError.
 func load[T any](ctx context.Context, r records, limit int) ([]T, error) {
 	keys, err := r.keys()
 	if err != nil {
 		return nil, err
 	}
-	if limit > 0 && len(keys) > limit {
-		keys = keys[:limit]
+	if limit == 0 {
+		limit = len(keys)
 	}
-	out := make([]T, 0, len(keys))
+	out := make([]T, 0, min(limit, len(keys)))
+	damaged := &port.DamagedError{}
 	for _, key := range keys {
+		if len(out) == limit {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		data, err := atomicfile.Read(filepath.Join(r.dir, key.name()))
+		path := filepath.Join(r.dir, key.name())
+		data, err := atomicfile.Read(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue // removed by retention in another process
 		}
@@ -125,10 +131,14 @@ func load[T any](ctx context.Context, r records, limit int) ([]T, error) {
 			return nil, err
 		}
 		var value T
-		if err := json.Unmarshal(data, &value); err != nil {
-			return nil, fmt.Errorf("decode %s: %w", key.name(), err)
+		if json.Unmarshal(data, &value) != nil {
+			damaged.Entries = append(damaged.Entries, port.DamagedEntry{ID: key.id, Path: path})
+			continue
 		}
 		out = append(out, value)
+	}
+	if len(damaged.Entries) > 0 {
+		return out, damaged
 	}
 	return out, nil
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/service"
 )
 
 type fixedState struct{ state model.NetworkState }
@@ -127,6 +128,55 @@ func TestOfflineComparisonOfTwoDevices(t *testing.T) {
 	}
 	if out := reader.run(t, "node", "comparisons"); strings.Count(out, "ipv4.mtu") != 1 {
 		t.Fatal(out)
+	}
+}
+
+func TestDamagedFilesAreNamedAndSkipped(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	d := newDevice(t, hostState("linux", "arm64", 1500, now))
+	d.run(t, "node", "add", "pi")
+	d.run(t, "node", "add", "desk", "--id", service.NewID("node"))
+	desk, err := d.nodes.Resolve(context.Background(), "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	damage := func(pattern string) string {
+		files, _ := filepath.Glob(filepath.Join(d.root, "node", pattern))
+		if len(files) == 0 {
+			t.Fatal(pattern)
+		}
+		newest := files[len(files)-1]
+		if err := os.WriteFile(newest, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return newest
+	}
+	for i := range 2 {
+		o := service.BuildObservation(desk.ID, hostState("linux", "arm64", 1400, now.Add(time.Duration(i)*time.Minute)), service.LinkFacts{}, model.DetailBasic)
+		if _, err := d.imports.Import(context.Background(), o, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.run(t, "node", "observe")
+	d.run(t, "node", "compare", "pi", "desk", "--save")
+
+	bad := damage("observations/" + desk.ID + "/*.json")
+	if out := d.run(t, "node", "compare", "pi", "desk", "--save"); !strings.Contains(out, "Damaged observations skipped: 1") || !strings.Contains(d.err.String(), bad) {
+		t.Fatal(out, d.err)
+	}
+	bad = damage("comparisons/*.json")
+	if out := d.run(t, "node", "comparisons"); strings.Count(out, "ipv4.mtu") != 1 || !strings.Contains(d.err.String(), bad) {
+		t.Fatal(out, d.err)
+	}
+	// Without any readable observation the command fails but still names the files.
+	bad = damage("observations/" + desk.ID + "/*.json")
+	files, _ := filepath.Glob(filepath.Join(filepath.Dir(bad), "*.json"))
+	if err := os.WriteFile(files[0], nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.fail(t, "node", "compare", "pi", "desk")
+	if !strings.Contains(d.err.String(), files[0]) || !strings.Contains(d.err.String(), files[1]) {
+		t.Fatal(d.err)
 	}
 }
 

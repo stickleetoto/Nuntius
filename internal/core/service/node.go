@@ -155,18 +155,19 @@ func (s NodeService) Resolve(ctx context.Context, ref string) (model.Node, error
 }
 
 // Latest returns the newest stored observation of a registered device without
-// the fields that need consent.
+// the fields that need consent. With a port.DamagedError it is the newest
+// readable one.
 func (s NodeService) Latest(ctx context.Context, ref string) (model.Node, *model.Observation, error) {
 	node, err := s.Resolve(ctx, ref)
 	if err != nil {
 		return model.Node{}, nil, err
 	}
 	latest, err := s.Observations.Observations(ctx, node.ID, 1)
-	if err != nil || len(latest) == 0 {
+	if len(latest) == 0 {
 		return node, nil, err
 	}
 	latest[0].Detail, latest[0].Extended = model.DetailBasic, nil
-	return node, &latest[0], nil
+	return node, &latest[0], err
 }
 
 // List returns registered devices ordered by group and alias.

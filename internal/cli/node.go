@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"nuntius/internal/core/model"
+	"nuntius/internal/core/port"
 	"nuntius/internal/core/service"
 	"nuntius/internal/storage/atomicfile"
 )
@@ -368,7 +369,7 @@ func (a *App) nodeCompare(ctx context.Context, args []string, jsonMode bool) err
 		return err
 	}
 	c, err := a.comparisons.Compare(ctx, o.args[0], o.args[1], skew)
-	if err != nil {
+	if err = a.reportDamaged(err); err != nil {
 		return err
 	}
 	if o.flags["--save"] {
@@ -399,7 +400,7 @@ func (a *App) nodeComparisons(ctx context.Context, args []string, jsonMode bool)
 		return errors.New("usage: nuntius node comparisons [--limit 10]")
 	}
 	saved, err := a.comparisons.Recent(ctx, limit)
-	if err != nil {
+	if err = a.reportDamaged(err); err != nil {
 		return err
 	}
 	if jsonMode {
@@ -415,6 +416,21 @@ func (a *App) nodeComparisons(ctx context.Context, args []string, jsonMode bool)
 		a.printComparison(c)
 	}
 	return nil
+}
+
+// reportDamaged names skipped files and returns nil when the rest is usable.
+func (a *App) reportDamaged(err error) error {
+	var damaged *port.DamagedError
+	if !errors.As(err, &damaged) {
+		return err
+	}
+	for _, entry := range damaged.Entries {
+		fmt.Fprintf(a.err, "Warning: skipped damaged file %s\n", entry.Path)
+	}
+	if err == error(damaged) {
+		return nil
+	}
+	return err
 }
 
 func (a *App) printComparison(c model.NodeComparison) {

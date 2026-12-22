@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +21,8 @@ func call(t *testing.T, s *Server, name, arguments string) (map[string]any, erro
 
 func TestNodeTools(t *testing.T) {
 	ctx := context.Background()
-	store := nodestore.New(t.TempDir())
+	root := t.TempDir()
+	store := nodestore.New(root)
 	nodes := service.NodeService{Storage: store, Observations: store}
 	comparisons := service.ComparisonService{Nodes: nodes, Observations: store, Storage: store}
 	server := New(Dependencies{Nodes: nodes, Comparisons: comparisons})
@@ -57,6 +60,29 @@ func TestNodeTools(t *testing.T) {
 		// Consent for a file does not extend to MCP clients.
 		if strings.Contains(string(data), "private-host") {
 			t.Fatalf("%s exposed extended detail: %s", name, data)
+		}
+	}
+
+	second := c
+	second.ID = service.NewID("cmp")
+	// Damaged entries are skipped and named without a path.
+	if err := comparisons.Save(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range []string{"comparisons/*.json", "observations/" + added[1].ID + "/*.json"} {
+		files, _ := filepath.Glob(filepath.Join(root, "node", pattern))
+		if len(files) == 0 {
+			t.Fatal(pattern)
+		}
+		if err := os.WriteFile(files[0], []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{"nuntius_node_observation": `"observation":null`, "nuntius_node_comparisons": `"comparison_id":"cmp-`} {
+		result, err := call(t, server, name, map[string]string{"nuntius_node_observation": `{"node":"pi"}`, "nuntius_node_comparisons": `{}`}[name])
+		data, _ := json.Marshal(result["structuredContent"])
+		if err != nil || result["isError"] != false || !strings.Contains(string(data), want) || !strings.Contains(string(data), `"skipped_damaged":["`) || strings.Contains(string(data), filepath.Base(root)) {
+			t.Fatalf("%s: %v %s", name, err, data)
 		}
 	}
 

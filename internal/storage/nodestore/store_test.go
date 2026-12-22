@@ -141,6 +141,33 @@ func TestObservationsAreStoredOnce(t *testing.T) {
 	}
 }
 
+func TestDamagedRecordIsSkippedAndKept(t *testing.T) {
+	s, node := New(t.TempDir()), service.NewID("node")
+	good, bad := observation(node, 100), observation(node, 200)
+	for _, o := range []model.Observation{good, bad} {
+		if _, err := s.SaveObservation(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(s.dir, "observations", node, recordKey{at: bad.ObservedAt, id: bad.ID}.name())
+	if err := os.WriteFile(path, []byte(`{"observation_id":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{0, 1} {
+		got, err := s.Observations(ctx, node, limit)
+		damaged, ok := err.(*port.DamagedError)
+		if !ok || len(damaged.Entries) != 1 || damaged.Entries[0] != (port.DamagedEntry{ID: bad.ID, Path: path}) {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].ID != good.ID {
+			t.Fatal(got)
+		}
+	}
+	if data, err := os.ReadFile(path); err != nil || len(data) != 18 {
+		t.Fatalf("damaged file changed: %q %v", data, err)
+	}
+}
+
 func TestRetentionKeepsNewest(t *testing.T) {
 	r := records{dir: filepath.Join(t.TempDir(), "r"), max: 3}
 	add := func(at int64) error {

@@ -305,17 +305,17 @@ func (a *App) printTargetComparison(c model.TargetComparison) {
 		fmt.Fprintf(a.out, "No comparison: %s.\n", seriesReasons[c.Reason])
 	}
 	if len(c.Metrics) > 0 {
-		fmt.Fprintf(a.out, "\n%-14s %-24s %-24s %s\n", "median", c.A.Alias, c.B.Alias, "difference")
+		fmt.Fprintf(a.out, "\n%-20s %-26s %-26s %s\n", "median", c.A.Alias, c.B.Alias, "difference")
 	}
 	for _, m := range c.Metrics {
 		if m.Difference == nil {
-			fmt.Fprintf(a.out, "%-14s no comparison: %s\n", m.Metric, seriesReasons[m.Reason])
+			fmt.Fprintf(a.out, "%-20s no comparison: %s\n", m.Metric, seriesReasons[m.Reason])
 			continue
 		}
 		side := func(s model.SeriesSide) string {
 			return fmt.Sprintf("%.1f ms, %.0f%% lost (%d)", *s.Stats.MedianMS.Value, *s.Stats.LossPercent.Value, s.Used)
 		}
-		fmt.Fprintf(a.out, "%-14s %-24s %-24s %+.1f ms\n", m.Metric, side(m.A), side(m.B), m.Difference.MedianMS)
+		fmt.Fprintf(a.out, "%-20s %-26s %-26s %+.1f ms\n", m.Metric, side(m.A), side(m.B), m.Difference.MedianMS)
 	}
 	for _, side := range []model.DeviceTargetSide{c.A, c.B} {
 		fmt.Fprintf(a.out, "\n%s: %d results\n", side.Alias, side.Measurements)
@@ -325,7 +325,7 @@ func (a *App) printTargetComparison(c model.TargetComparison) {
 		if t := side.Trace; t != nil {
 			fmt.Fprintf(a.out, "  newest route: %d hops, target answered: %t", t.Hops, t.Reached)
 			if t.Silent > 0 {
-				fmt.Fprintf(a.out, "; %d hops did not answer, which does not show a broken connection", t.Silent)
+				fmt.Fprintf(a.out, "; no answer from %d of them, which does not show a broken connection", t.Silent)
 			}
 			fmt.Fprintln(a.out)
 		}

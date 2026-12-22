@@ -97,7 +97,7 @@ func TestHubComparesTwoDevices(t *testing.T) {
 	if err := json.Unmarshal([]byte(h.run(t, "hub", "compare", "desktop", "pi", "service", "--json")), &result); err != nil {
 		t.Fatal(err)
 	}
-	if !result.Comparable || len(result.Metrics) != 1 || result.Metrics[0].Metric != "dns:A (approved)" || result.Metrics[0].Difference.MedianMS < 100 {
+	if !result.Comparable || len(result.Metrics) != 1 || result.Metrics[0].Metric != "dns:A (approved)" || *result.Metrics[0].Difference.MedianMS < 100 {
 		t.Fatalf("%+v", result)
 	}
 	if result.B.Outcomes["trace: pass"] != 8 || result.B.Trace.Silent != 1 || !result.B.Trace.Reached {

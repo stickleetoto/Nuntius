@@ -63,7 +63,7 @@ func TestCompareDevicesWithDifferentClocks(t *testing.T) {
 	}
 	got, err := Compare(ctx, h.store, "desktop", "pi", "NAS", time.Now().Add(-time.Hour))
 	// The first and last points lie within the clock error of the edges.
-	if err != nil || !got.Comparable || got.Metrics[0].Difference.MedianMS != 100 || got.Metrics[0].A.Used != 4 {
+	if err != nil || !got.Comparable || *got.Metrics[0].Difference.MedianMS != 100 || got.Metrics[0].A.Used != 4 {
 		t.Fatalf("%v %+v", err, got)
 	}
 	for _, args := range [][3]string{{"desktop", "desktop", "nas"}, {"desktop", "other", "nas"}, {"desktop", "pi", "router"}} {

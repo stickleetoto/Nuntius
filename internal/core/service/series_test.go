@@ -36,7 +36,7 @@ func TestSeriesUseCommonTimeOnly(t *testing.T) {
 	a := measured("a", 10*time.Second, 0, 0, flat(10, 20)...)
 	b := measured("b", 0, 40*time.Minute, 0, append(flat(900, 10), flat(14, 10)...)...)
 	got := CompareSeries(a, b)
-	if !got.Comparable || got.Difference == nil || got.Difference.MedianMS != 4 || got.Difference.Lower != "a" {
+	if !got.Comparable || got.Difference == nil || *got.Difference.MedianMS != 4 || got.Difference.Lower != "a" {
 		t.Fatalf("%+v %+v", got, got.Difference)
 	}
 	if !got.From.Equal(base.Add(10*time.Second)) || !got.To.Equal(base.Add(19*time.Second)) || got.A.Used != 10 || got.B.Used != 10 {
@@ -67,7 +67,7 @@ func TestSeriesWithoutBasisHaveNoDifference(t *testing.T) {
 		model.SeriesNoOverlap:     measured("b", time.Hour, 0, 0, flat(1, 20)...),
 		model.SeriesNoData:        {NodeID: "b"},
 		model.SeriesClockUnknown:  noClock,
-		model.SeriesTooFewSamples: gap,
+		model.SeriesTooFewSamples: measured("b", 0, 0, 0, 1, 1),
 		model.SeriesInvalid:       measured("b", 0, 0, 0, math.NaN(), 1, 2, math.Inf(1)),
 	} {
 		for _, got := range []model.SeriesComparison{CompareSeries(full, b), CompareSeries(b, full)} {
@@ -76,8 +76,9 @@ func TestSeriesWithoutBasisHaveNoDifference(t *testing.T) {
 			}
 		}
 	}
-	if got := CompareSeries(full, gap); got.B.Stats.LossPercent.Value == nil || *got.B.Stats.LossPercent.Value != 90 {
-		t.Errorf("loss is still known: %+v", got.B)
+	// Losing nearly every probe is the clearest difference there is.
+	if got := CompareSeries(full, gap); !got.Comparable || got.Difference.MedianMS != nil || got.Difference.LossPercent != 90 || got.Difference.Lower != "" {
+		t.Errorf("%+v", got)
 	}
 }
 

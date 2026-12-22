@@ -47,11 +47,16 @@ func CompareSeries(a, b model.DeviceSeries) model.SeriesComparison {
 	out.A.Used, out.A.Stats = summarizePeriod(pointsA, from, to)
 	out.B.Used, out.B.Stats = summarizePeriod(pointsB, from, to)
 	medianA, medianB := out.A.Stats.MedianMS.Value, out.B.Stats.MedianMS.Value
-	if medianA == nil || medianB == nil {
+	if out.A.Used < MinMedianSamples || out.B.Used < MinMedianSamples {
 		return refuse(model.SeriesTooFewSamples)
 	}
 	out.Comparable = true
-	out.Difference = &model.SeriesDifference{MedianMS: *medianB - *medianA, LossPercent: *out.B.Stats.LossPercent.Value - *out.A.Stats.LossPercent.Value}
+	out.Difference = &model.SeriesDifference{LossPercent: *out.B.Stats.LossPercent.Value - *out.A.Stats.LossPercent.Value}
+	if medianA == nil || medianB == nil {
+		return out // one side lost nearly everything, so only the loss counts
+	}
+	median := *medianB - *medianA
+	out.Difference.MedianMS = &median
 	switch {
 	case *medianA < *medianB:
 		out.Difference.Lower = a.NodeID

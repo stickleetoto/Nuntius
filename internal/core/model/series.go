@@ -36,8 +36,9 @@ type SeriesSide struct {
 
 // SeriesDifference is B minus A.
 type SeriesDifference struct {
-	MedianMS    float64 `json:"median_ms"`
-	LossPercent float64 `json:"loss_percent_points"`
+	// MedianMS is null when one device lost nearly all probes.
+	MedianMS    *float64 `json:"median_ms"`
+	LossPercent float64  `json:"loss_percent_points"`
 	// Lower is the node ID with the lower median, or empty when they are equal.
 	Lower string `json:"lower_median_node_id,omitempty"`
 }

@@ -70,7 +70,7 @@ func TestCompareTargetShowsSlowDNS(t *testing.T) {
 		if metric.Metric == "dns:A" {
 			want = 100
 		}
-		if metric.Difference == nil || metric.Difference.MedianMS != want || metric.ClockError != 40*time.Millisecond {
+		if metric.Difference == nil || *metric.Difference.MedianMS != want || metric.ClockError != 40*time.Millisecond {
 			t.Fatalf("%+v", metric)
 		}
 	}
@@ -154,5 +154,34 @@ func TestDeviceSeriesCountOnlyWhatWasMeasured(t *testing.T) {
 	}
 	if points := series["tcp:443"].Points; len(points) != 1 || points[0].RTTMS != nil {
 		t.Fatalf("a name that did not resolve is no lost connection: %+v", points)
+	}
+}
+
+func repeated(n int, from time.Time, step time.Duration, family model.AddressFamily, checks func(i int) []model.MeasuredCheck) (out []model.HubMeasurement) {
+	for i := range n {
+		at := from.Add(time.Duration(i) * step)
+		out = append(out, model.HubMeasurement{ReceivedAt: at, Clock: &model.ClockEstimate{ErrorMS: 20}, Measurement: model.Measurement{Target: "nas", Host: "nas.example", Family: family, MeasuredAt: at, Checks: checks(i)}})
+	}
+	return out
+}
+
+func dnsResult(outcome model.DNSOutcome, ms float64) func(int) []model.MeasuredCheck {
+	return func(int) []model.MeasuredCheck {
+		return []model.MeasuredCheck{{Check: "dns", Status: model.CheckPass, DNS: []model.MeasuredDNS{{Source: model.ResolverSystem, Type: model.DNSTypeA, Outcome: outcome, DurationMS: ms}}}}
+	}
+}
+
+var deviceA, deviceB = model.Node{ID: "node-a", Alias: "desktop"}, model.Node{ID: "node-b", Alias: "pi"}
+
+// Total loss on one device is the clearest difference there is.
+func TestTotalLossIsShown(t *testing.T) {
+	ping := func(m model.MeasuredPing) func(int) []model.MeasuredCheck {
+		return func(int) []model.MeasuredCheck {
+			return []model.MeasuredCheck{{Check: "ping", Status: model.CheckPass, Ping: &m}}
+		}
+	}
+	got := CompareTarget("nas", measuredFrom, deviceA, deviceB, repeated(8, measuredFrom, time.Minute, model.IPv4, ping(model.MeasuredPing{RTTMS: []float64{1, 1, 1, 1}})), repeated(8, measuredFrom, time.Minute, model.IPv4, ping(model.MeasuredPing{RTTMS: []float64{}, Lost: 4})))
+	if m := got.Metrics[0]; m.Reason == model.SeriesTooFewSamples {
+		t.Errorf("reason %s with %d and %d probes", m.Reason, m.A.Used, m.B.Used)
 	}
 }

@@ -107,7 +107,7 @@ func TestNodeRegistration(t *testing.T) {
 func TestRefusedFirstRegistrationCreatesNoIdentity(t *testing.T) {
 	store := &memoryNodes{nodes: []model.Node{{ID: NewID(NodeIDPrefix), Alias: "desk"}}}
 	s := NodeService{Storage: store}
-	for _, alias := range []string{"", "Desk", "node-1", "tab\tname", "\x1b[31mred", strings.Repeat("a", 65)} {
+	for _, alias := range []string{"", "Desk", "node-1", "-pi", "--force", " -x", "tab\tname", "\x1b[31mred", strings.Repeat("a", 65)} {
 		if _, err := s.AddLocal(context.Background(), alias, ""); err == nil {
 			t.Fatalf("accepted %q", alias)
 		}

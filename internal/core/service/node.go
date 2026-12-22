@@ -276,6 +276,9 @@ func validAlias(alias string) error {
 	if strings.HasPrefix(strings.ToLower(alias), NodeIDPrefix+"-") {
 		return errors.New("device name must not start with node-")
 	}
+	if strings.HasPrefix(alias, "-") {
+		return errors.New("device name must not start with - because it would read as an option")
+	}
 	return validLabel("device name", alias)
 }
 

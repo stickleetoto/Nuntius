@@ -12,6 +12,8 @@ Nuntius is a read-oriented network diagnostic utility for Windows, Linux, and ma
 nuntius env [--show-wifi] [--json]
 nuntius info [--json]
 nuntius dns [--json]
+nuntius dns compare <name> [--resolver IP]... [--type a,aaaa] [--no-system] [--json]
+nuntius dns resolver add|remove <IP> | list
 nuntius routes [--json]
 nuntius ports [--json]
 nuntius connections [--json]
@@ -20,9 +22,14 @@ nuntius list [--json]
 nuntius show <name> [--json]
 nuntius diff <from> <to> [--json]
 nuntius doctor <host|host:port|url> [--json]
-nuntius ping <host> [--count 4] [--probe-timeout 2s] [--json]
-nuntius trace <host> [--max-hops 20] [--probe-timeout 2s] [--json]
-nuntius path <host> [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
+nuntius ping <host> [-4|-6] [--count 4] [--probe-timeout 2s] [--method command|native] [--json]
+nuntius trace <host> [-4|-6] [--max-hops 20] [--probe-timeout 2s] [--save [--name NAME]] [--json]
+nuntius trace diff <trace> <trace> [--json]
+nuntius traces [--limit 10] | show|remove <trace>
+nuntius path <host> [-4|-6] [--count 4] [--max-hops 20] [--probe-timeout 2s] [--json]
+nuntius target add <name> <host> --checks ping,trace,dns,tcp:443 [-4|-6]
+nuntius target list | remove <name>
+nuntius check <target name> [--json]
 nuntius watch [--interval 2s] [--json] [filters] [--auto-snapshot] [--record]
 nuntius history [--limit 10] [--json]
 nuntius node add|rename|group|list|observe|export|import|compare|comparisons
@@ -116,8 +123,69 @@ Nuntius Ping: example.com (93.184.216.34)
   #4  13.00ms
 
 Sent 4  Received 4  Loss 0.0%
-RTT  min 12.40ms  avg 12.83ms  max 13.10ms  jitter 0.40ms
+RTT  min 12.40ms  avg 12.83ms  max 13.10ms
+jitter 0.40ms from 4 samples
+median 12.90ms from 4 samples
+p95    not available: needs at least 20 valid samples, got 4
 ```
+
+### Reading the numbers
+
+- The host name is resolved once, and the report shows the address that was measured. `-4`, `-6` or `--family ipv4|ipv6` picks the family. If the host has no such address, the command fails instead of using the other family.
+- Loss needs 1 sample, jitter 2 and median 3 replies, and p95 needs 20 (`--count 20`). With fewer, the report gives the reason instead of a value.
+- `<1ms` means the system only reported a bound. JSON has `rtt_below_ms` for these samples and uses half of the bound as `rtt_ms`. A missing `rtt_ms` means there was no reply.
+- A reply from another address, such as a router reporting "unreachable", is not a success.
+- Output that Nuntius does not understand is marked `unparsed`. It is not counted as loss.
+- `ping --method native` uses the Windows ICMP interface instead of `ping.exe`. It is faster and not more precise. See [ADR 0003](docs/adr/0003-icmp-measurement-method.md).
+
+### Save and compare routes
+
+```bash
+nuntius trace example.com --save --name before
+nuntius trace example.com --save --name after
+nuntius traces
+nuntius trace diff before after
+```
+
+A saved trace records the requested name, the measured address, the method and its limits, and this device's ID if you registered it. Nuntius keeps the newest 200 in `Nuntius/checks`. They contain addresses of routers on the way.
+
+`trace diff` lines up equal routers, so one inserted hop does not mark all later hops as changed. A hop that did not answer is listed separately. Many routers ignore these probes, so a silent hop is not a broken connection. Traces to different addresses of the same name are pointed out.
+
+## Approved targets
+
+A target is a host plus the only checks that may run against it.
+
+```bash
+nuntius target add shop shop.example --checks dns,tcp:443,ping,trace -4
+nuntius check shop
+nuntius check shop --json
+```
+
+`check` accepts registered names only, never a host. It resolves the host once and runs the checks one after the other. TCP checks connect and close without sending data. JSON uses reason codes such as `no_reply` or `time_limit` instead of system error text.
+
+At most four ping, trace, path, check or DNS comparison runs work at the same time on one device, across all Nuntius processes. A run lasts at most 10 minutes, a `check` at most 90 seconds, or less with `--timeout`. Ctrl+C stops the running command together with its child processes and starts no further checks.
+
+## Compare DNS resolvers
+
+```bash
+nuntius dns compare example.com
+nuntius dns compare example.com --resolver 192.0.2.53 --type a
+nuntius dns resolver add 192.0.2.53
+```
+
+Nuntius asks the resolvers of this system plus either the ones you name with `--resolver` or the ones you approved. `--no-system` leaves out the system's. No other server is contacted. The name you look up is visible to every resolver asked.
+
+| Result | Meaning |
+| --- | --- |
+| `answered` | The resolver returned addresses |
+| `nxdomain` | The name does not exist (NXDOMAIN) |
+| `empty` | The name exists, without an address of this type |
+| `servfail`, `refused`, `other_rcode` | The resolver answered with this error |
+| `timeout` | No answer in time |
+| `unreachable` | The system reported that the resolver cannot be reached |
+| `malformed` | The answer was not a valid reply to the question |
+
+Times include a repeat over TCP if the UDP answer was cut off. Different addresses are normal for large services.
 
 ### Path implementation note
 
@@ -187,9 +255,14 @@ nuntius_watch_once
 nuntius_nodes
 nuntius_node_observation
 nuntius_node_comparisons
+nuntius_targets
+nuntius_check
+nuntius_traces
+nuntius_saved_trace
+nuntius_trace_diff
 ```
 
-`nuntius_env` takes no arguments and always omits SSID/BSSID. `nuntius_history` accepts an optional integer `limit` and returns a `batches` array. Both tools are read-only. The three node tools read registered devices, their newest observation and saved comparisons. They accept a registered name or ID only, and leave out addresses and host names even if an imported file contains them. Only give trusted clients access to network data.
+`nuntius_env` takes no arguments and always omits SSID/BSSID. `nuntius_history` accepts an optional integer `limit` and returns a `batches` array. Both tools are read-only. The three node tools read registered devices, their newest observation and saved comparisons. They accept a registered name or ID only, and leave out addresses and host names even if an imported file contains them. `nuntius_check` runs an approved target by name and cannot add targets or change their checks. The trace tools read saved traces, which contain addresses. Only give trusted clients access to network data.
 
 Example generic MCP config:
 
@@ -210,7 +283,7 @@ MCP remains local stdio and read-oriented. Snapshot creation only writes Nuntius
 
 By default Nuntius uses the operating-system user config directory and creates `Nuntius/snapshots`. Set `NUNTIUS_HOME` to override it.
 
-Snapshot schema is still version 1, so earlier v0.1-v0.5 snapshot files stay readable. Device data lives in `Nuntius/node` and exports without `--out` in `Nuntius/exports`. Each device keeps its newest 1,000 observations.
+Snapshot schema is still version 1, so earlier v0.1-v0.5 snapshot files stay readable. Device data lives in `Nuntius/node` and exports without `--out` in `Nuntius/exports`. Each device keeps its newest 1,000 observations. Targets, approved resolvers and saved traces live in `Nuntius/checks`, which must be writable for ping, trace and check runs.
 
 ## Platform state collection
 

@@ -27,6 +27,10 @@ Platform -> Ports -> Core Services <- Storage
 - `ObservationService`: privacy-limited summary of the current state
 - `ImportService`: validated import of observation files
 - `ComparisonService`: offline comparison of two devices
+- `TargetService`: hosts approved for measurements and their allowed checks
+- `CheckService`: runs an approved target by name
+- `TraceService`: saved traces and their comparison
+- `DNSService`: comparison of resolvers
 
 ## Ports
 
@@ -38,7 +42,10 @@ Platform -> Ports -> Core Services <- Storage
 - `LinkInspector` classifies interfaces and finds the outgoing link without sending traffic.
 - `Collector`
 - `SnapshotStorage`
-- `PathProbe`
+- `PathProbe` measures one resolved address.
+- `TargetStorage`, `ResolverStorage` and `TraceStorage` keep approved targets, approved resolvers and saved traces.
+- `CheckSlots` limits simultaneous measurements across processes.
+- `DNSClient` sends one question to one resolver.
 
 `PathService` knows nothing about `ping.exe`, `tracert`, `traceroute`, or `tracepath`. Those commands live behind the platform `PathProbe` implementation.
 
@@ -122,6 +129,28 @@ BuildObservation: explicit field list ---> file ---> DecodeObservation: validati
 
 `atomicfile` flushes and renames every state file. `filelock` holds an operating system lock during each read-modify-write cycle in `nodestore`.
 
+## Path quality and DNS comparison
+
+```text
+target name -> TargetService.Get (validates again) -> CheckService.Run
+                                                          |
+                         Budget.enter: slot lock + deadline for the whole run
+                                                          |
+            resolve once -> dns -> tcp -> ping -> trace, one after the other
+                                                          |
+                                             CheckReport with reason codes
+```
+
+- **Addresses.** `ResolveAddress` turns a host into one address of the wanted family before any probe. `PathProbe` only receives an address, so a system command cannot pick another one, and an option-like host name never reaches a command line.
+- **Parsing.** `pathparse.go` reads addresses, times and layout, not words. A sample is `reply`, `no_reply`, `icmp_error`, `send_failed` or `unparsed`. Only a reply from the target itself has an RTT.
+- **Processes.** `runTree` starts each command in a process group (Unix) or a job object (Windows). The job also ends the command if Nuntius crashes. On Unix a command can outlive a Nuntius that was killed with SIGKILL, until its own timeout.
+- **Budget.** Four lock files in `Nuntius/checks` are the slots. The system frees them when a process ends. A deadline keeps the samples so far and marks the result `incomplete`. A cancellation returns an error.
+- **DNS client.** `dnsprobe` opens a new socket per question, picks a random ID and accepts an answer only from the asked server with the same ID and question. It repeats over TCP after truncation. The parser has fixed limits and a fuzz test. Windows hands out UDP ports in sequence, so the client asks for a random one.
+- **Comparing traces.** `CompareTraces` looks for the longest common sequence of routers. Silent hops never count as a change of the route.
+- **Comparing devices over time.** `CompareSeries` uses only the period in which both devices measured, after correcting clock offsets and cutting off the clock uncertainty at both ends. Without such a period, or with an unknown offset, it returns a reason and no difference.
+
+`CheckService.Run` is the entry point for remote callers. It accepts a target name and nothing else. [ADR 0003](docs/adr/0003-icmp-measurement-method.md) covers the choice between system commands and native ICMP.
+
 ## Environment and privacy
 
 `EnvironmentProbe` reads local interface metadata and optional OS tools under the request context. Each optional command has a five-second ceiling. Proxy reporting uses a fixed list of variable names. Missing providers leave fields unset or produce warnings. `EnvironmentService` applies a second identifier filter before returning the report. The MCP entry point always requests redaction. The snapshot model does not contain an environment report.
@@ -130,7 +159,7 @@ BuildObservation: explicit field list ---> file ---> DecodeObservation: validati
 
 Finite CLI commands default to a 60-second overall context in v0.4 because traceroute can legitimately take longer than earlier diagnostic commands. `--timeout` and `NUNTIUS_TIMEOUT` override it.
 
-Path probes also have explicit per-probe/per-hop `--probe-timeout` values. OS commands run via `exec.CommandContext` so cancellation propagates.
+Path probes also have explicit per-probe/per-hop `--probe-timeout` values. OS commands run in their own process tree, which cancellation ends as a whole.
 
 ## Safety boundary
 

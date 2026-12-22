@@ -128,6 +128,20 @@ func unitName(role string) string { return "nuntius-" + role + ".service" }
 
 func (s *systemd) path(role string) string { return filepath.Join(s.dir, unitName(role)) }
 
+// exists avoids asking systemd on machines and accounts that do not run it.
+func (s *systemd) exists(role string) bool {
+	dirs := []string{s.dir}
+	if s.system {
+		dirs = append(dirs, "/usr/lib/systemd/system", "/lib/systemd/system")
+	}
+	for _, dir := range dirs {
+		if _, err := os.Lstat(filepath.Join(dir, unitName(role))); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *systemd) systemctl(ctx context.Context, args ...string) (string, error) {
 	if !s.system {
 		args = append([]string{"--user"}, args...)
@@ -192,6 +206,9 @@ func (s *systemd) Stop(ctx context.Context, role string) error {
 
 func (s *systemd) Status(ctx context.Context, role string) (Status, error) {
 	status := Status{Role: role, System: s.system}
+	if !s.exists(role) {
+		return status, nil
+	}
 	output, err := s.systemctl(ctx, "show", unitName(role), "--property=LoadState,ActiveState,MainPID,ExecMainStatus,FragmentPath")
 	if err != nil {
 		return status, err
